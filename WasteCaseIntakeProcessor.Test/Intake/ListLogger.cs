@@ -8,8 +8,7 @@ internal sealed class ListLoggerProvider : ILoggerProvider
 
     public ILogger CreateLogger(string categoryName) => new ListLogger(Messages);
 
-    public void Dispose()
-    { }
+    public void Dispose() { }
 }
 
 internal sealed class ListLogger(List<string> messages) : ILogger

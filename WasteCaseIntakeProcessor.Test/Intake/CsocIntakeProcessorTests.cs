@@ -172,8 +172,7 @@ public class CsocIntakeProcessorTests
             );
 
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
-            CreateProcessor()
-                .ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken)
+            CreateProcessor().ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken)
         );
 
         Assert.Equal("unknown-regulator", exception.Reason);

@@ -88,18 +88,16 @@ public class CaseManagementClientTests
     [Fact]
     public async Task CreateCaseAsync_when_base_url_not_configured_throws_non_retryable()
     {
-        var client = new HttpClient(new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S"}"""))
+        var client = new HttpClient(
+            new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S"}""")
+        )
         {
             BaseAddress = new Uri("http://case-management/"),
         };
         var sut = new CaseManagementClient(
             client,
             Options.Create(
-                new CaseManagementOptions
-                {
-                    BaseUrl = "set-automatically-when-deployed",
-                    ClientId = ClientId,
-                }
+                new CaseManagementOptions { BaseUrl = "set-automatically-when-deployed", ClientId = ClientId }
             )
         );
 
@@ -114,17 +112,14 @@ public class CaseManagementClientTests
     [Fact]
     public async Task CreateCaseAsync_when_auth_key_not_configured_omits_auth_header()
     {
-        var handler = new StubHandler(HttpStatusCode.Created, """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}""");
+        var handler = new StubHandler(
+            HttpStatusCode.Created,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
+        );
         var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
         var sut = new CaseManagementClient(
             client,
-            Options.Create(
-                new CaseManagementOptions
-                {
-                    BaseUrl = "http://case-management/",
-                    ClientId = ClientId,
-                }
-            )
+            Options.Create(new CaseManagementOptions { BaseUrl = "http://case-management/", ClientId = ClientId })
         );
 
         using var payload = JsonDocument.Parse("{}");

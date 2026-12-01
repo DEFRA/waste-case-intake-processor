@@ -25,9 +25,7 @@ public class CaseManagementOptionsSetupTests
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<IConfigureOptions<CaseManagementOptions>, CaseManagementOptionsSetup>();
-        services
-            .AddOptions<CaseManagementOptions>()
-            .Bind(configuration.GetSection(CaseManagementOptions.SectionName));
+        services.AddOptions<CaseManagementOptions>().Bind(configuration.GetSection(CaseManagementOptions.SectionName));
 
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<CaseManagementOptions>>().Value;

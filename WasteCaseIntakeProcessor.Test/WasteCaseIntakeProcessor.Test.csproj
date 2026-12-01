@@ -27,6 +27,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\tests\contracts\case-submit-required-fields.json" Link="case-submit-required-fields.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content
+      Include="..\tests\contracts\case-submit-required-fields.json"
+      Link="case-submit-required-fields.json"
+      CopyToOutputDirectory="PreserveNewest"
+    />
   </ItemGroup>
 </Project>
