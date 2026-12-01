@@ -438,6 +438,17 @@ public class WasteObligationsClientTests
     }
 
     [Fact]
+    public async Task ReadDeclarationAsync_when_server_error_throws()
+    {
+        var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.InternalServerError, string.Empty);
+        var client = CreateClient(handler);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.ReadDeclarationAsync(Guid.NewGuid(), "missing", TestContext.Current.CancellationToken)
+        );
+    }
+
+    [Fact]
     public async Task ReadDeclarationAsync_when_not_found_returns_null()
     {
         var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.NotFound, string.Empty);

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WasteCaseIntakeProcessor.Intake;
@@ -11,8 +12,8 @@ public class CsocIntakeProcessorTests
     private readonly IWasteObligationsClient _wasteObligations = Substitute.For<IWasteObligationsClient>();
     private readonly ICaseManagementClient _caseManagement = Substitute.For<ICaseManagementClient>();
 
-    private CsocIntakeProcessor CreateProcessor() =>
-        new(_wasteObligations, _caseManagement, NullLogger<CsocIntakeProcessor>.Instance);
+    private CsocIntakeProcessor CreateProcessor(ILogger<CsocIntakeProcessor>? logger = null) =>
+        new(_wasteObligations, _caseManagement, logger ?? new NullLogger<CsocIntakeProcessor>());
 
     [Fact]
     public async Task ProcessAsync_when_organisation_id_missing_throws_non_retryable()
@@ -93,6 +94,26 @@ public class CsocIntakeProcessorTests
         await CreateProcessor().ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
 
         await _caseManagement.Received(1).CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ProcessAsync_when_submitted_logs_case_creation()
+    {
+        var organisationId = Guid.NewGuid();
+        _wasteObligations
+            .ReadDeclarationAsync(organisationId, "cdec_x", Arg.Any<CancellationToken>())
+            .Returns(SubmittedDeclaration(organisationId));
+        _caseManagement
+            .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new CaseCreationResult("01JCASE", true));
+
+        using var loggerFactory = LoggerFactory.Create(static builder => builder.SetMinimumLevel(LogLevel.Information));
+        await CreateProcessor(loggerFactory.CreateLogger<CsocIntakeProcessor>())
+            .ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
+
+        await _caseManagement
+            .Received(1)
+            .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
     }
 
     private static WasteObligationsAnalyticsEvent CreateEvent(Guid organisationId) =>

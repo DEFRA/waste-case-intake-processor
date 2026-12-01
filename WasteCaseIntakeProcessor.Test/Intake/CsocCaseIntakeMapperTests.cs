@@ -23,6 +23,68 @@ public class CsocCaseIntakeMapperTests
     }
 
     [Fact]
+    public void MapNation_when_regulator_missing_throws()
+    {
+        Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.MapNation(null));
+    }
+
+    [Theory]
+    [InlineData("Submitted", true)]
+    [InlineData("Accepted", false)]
+    public void IsSubmitted_when_status_matches_returns_expected(string status, bool expected)
+    {
+        var declaration = new ComplianceDeclaration(Id: "id", Version: 1, Status: status);
+        Assert.Equal(expected, CsocCaseIntakeMapper.IsSubmitted(declaration));
+    }
+
+    [Fact]
+    public void Map_when_organisation_missing_throws()
+    {
+        var declaration = new ComplianceDeclaration(Id: "id", Version: 1, Status: "Submitted");
+        Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.Map(declaration));
+    }
+
+    [Fact]
+    public void Map_when_unknown_registration_type_throws()
+    {
+        var declaration = new ComplianceDeclaration(
+            Id: "id",
+            Version: 1,
+            Status: "Submitted",
+            Organisation: new DeclarationOrganisation(
+                Id: Guid.NewGuid(),
+                RegistrationType: "Unknown",
+                Regulator: "Environment Agency",
+                Name: "Org"
+            )
+        );
+
+        Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.Map(declaration));
+    }
+
+    [Fact]
+    public void Map_when_created_set_without_audit_includes_date_submitted()
+    {
+        var submittedAt = DateTimeOffset.Parse("2026-01-02T03:04:05+00:00", CultureInfo.InvariantCulture);
+        var declaration = new ComplianceDeclaration(
+            Id: "id",
+            Version: 1,
+            Created: submittedAt,
+            Status: "Submitted",
+            Organisation: new DeclarationOrganisation(
+                Id: Guid.NewGuid(),
+                RegistrationType: "DirectProducer",
+                Regulator: "Environment Agency",
+                Name: "Org"
+            )
+        );
+
+        var intake = CsocCaseIntakeMapper.Map(declaration);
+
+        Assert.Equal("2026-01-02T03:04:05.0000000+00:00", intake.DisplayData["dateSubmitted"].Value);
+    }
+
+    [Fact]
     public void Map_when_submitted_direct_producer_maps_expected_fields()
     {
         var organisationId = Guid.Parse("5dbef606-3611-42f4-b39f-cad828badc12");
