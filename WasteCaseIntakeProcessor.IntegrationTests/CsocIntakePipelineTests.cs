@@ -96,7 +96,7 @@ public sealed class CsocIntakePipelineTests
             }
             """;
 
-    private static async Task WaitForEmptyQueueAsync(IAmazonSQS sqs, CancellationToken cancellationToken)
+    private static async Task WaitForEmptyQueueAsync(AmazonSQSClient sqs, CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow.AddSeconds(60);
         while (DateTime.UtcNow < deadline)

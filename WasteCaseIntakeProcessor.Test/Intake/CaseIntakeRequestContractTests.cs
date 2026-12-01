@@ -6,6 +6,11 @@ namespace WasteCaseIntakeProcessor.Test.Intake;
 
 public class CaseIntakeRequestContractTests
 {
+    private static readonly JsonSerializerOptions s_jsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     [Fact]
     public void Mapped_request_satisfies_case_management_submit_shape()
     {
@@ -22,12 +27,7 @@ public class CaseIntakeRequestContractTests
         );
 
         var intake = CsocCaseIntakeMapper.Map(declaration);
-        using var json = JsonDocument.Parse(
-            JsonSerializer.Serialize(
-                intake,
-                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }
-            )
-        );
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(intake, s_jsonOptions));
         var root = json.RootElement;
 
         Assert.Equal("CSoC", root.GetProperty("caseType").GetString());

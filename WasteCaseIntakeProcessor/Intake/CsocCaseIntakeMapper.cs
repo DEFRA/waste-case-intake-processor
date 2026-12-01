@@ -11,9 +11,7 @@ public static class CsocCaseIntakeMapper
     public const string CompletionEventType = "csoc.case.concluded";
     private const string SubmittedStatus = "Submitted";
 
-    private static readonly IReadOnlyDictionary<string, string> RegulatorToNation = new Dictionary<string, string>(
-        StringComparer.OrdinalIgnoreCase
-    )
+    private static readonly Dictionary<string, string> RegulatorToNation = new(StringComparer.OrdinalIgnoreCase)
     {
         ["The Environment Agency"] = "ENGLAND",
         ["Environment Agency"] = "ENGLAND",
@@ -77,7 +75,7 @@ public static class CsocCaseIntakeMapper
             _ => throw new IntakeEventProcessingException("unknown-registration-type"),
         };
 
-    private static IReadOnlyDictionary<string, CaseDisplayFieldWire> BuildDisplayData(
+    private static Dictionary<string, CaseDisplayFieldWire> BuildDisplayData(
         ComplianceDeclaration declaration,
         DeclarationOrganisation organisation
     )
