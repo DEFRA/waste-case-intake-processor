@@ -31,11 +31,24 @@ public class CaseIntakeRequestContractTests
         var root = json.RootElement;
 
         Assert.Equal("CSoC", root.GetProperty("caseType").GetString());
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, root.GetProperty("source").GetString());
         Assert.True(root.TryGetProperty("completionEvent", out var completion));
         Assert.Equal("csoc.case.concluded", completion.GetProperty("eventType").GetString());
         Assert.Equal(JsonValueKind.Object, completion.GetProperty("payload").ValueKind);
         Assert.False(root.TryGetProperty("callbackUrl", out _));
         Assert.True(root.TryGetProperty("displayData", out var displayData));
         Assert.Equal(JsonValueKind.Object, displayData.GetProperty("organisationName").ValueKind);
+
+        var requiredFieldsPath = Path.Combine(AppContext.BaseDirectory, "case-submit-required-fields.json");
+        var requiredFields = JsonSerializer.Deserialize<string[]>(File.ReadAllText(requiredFieldsPath));
+
+        Assert.NotNull(requiredFields);
+        foreach (var field in requiredFields)
+        {
+            Assert.True(
+                root.TryGetProperty(field, out _),
+                $"Serialized intake request is missing required field '{field}'"
+            );
+        }
     }
 }

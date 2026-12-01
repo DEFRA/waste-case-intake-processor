@@ -398,6 +398,33 @@ public class WasteObligationsClientTests
         Assert.True(options.HasReadAccess);
     }
 
+    [Fact]
+    public void HasReadAccess_when_wiremock_http_with_docker_flag_returns_true()
+    {
+        var options = new WasteObligationsOptions
+        {
+            BaseAddress = "http://wiremock:8080/",
+            AllowInsecureDockerHttp = true,
+            ClientId = "wiremock-reader",
+            ClientSecret = s_clientSecret,
+        };
+
+        Assert.True(options.HasReadAccess);
+    }
+
+    [Fact]
+    public void HasReadAccess_when_wiremock_http_without_docker_flag_returns_false()
+    {
+        var options = new WasteObligationsOptions
+        {
+            BaseAddress = "http://wiremock:8080/",
+            ClientId = "wiremock-reader",
+            ClientSecret = s_clientSecret,
+        };
+
+        Assert.False(options.HasReadAccess);
+    }
+
     private const string SingleDeclaration = """
         {
           "id": "68d3f0c2a1b2c3d4e5f60718",

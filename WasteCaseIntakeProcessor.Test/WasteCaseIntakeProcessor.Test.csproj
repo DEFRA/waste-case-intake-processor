@@ -25,4 +25,8 @@
   <ItemGroup>
     <ProjectReference Include="..\WasteCaseIntakeProcessor\WasteCaseIntakeProcessor.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\tests\contracts\case-submit-required-fields.json" Link="case-submit-required-fields.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

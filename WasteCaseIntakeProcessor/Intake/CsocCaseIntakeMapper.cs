@@ -8,6 +8,7 @@ namespace WasteCaseIntakeProcessor.Intake;
 public static class CsocCaseIntakeMapper
 {
     public const string CaseType = "CSoC";
+    public const string IntakeSource = "waste-obligations";
     public const string CompletionEventType = "csoc.case.concluded";
     private const string SubmittedStatus = "Submitted";
 
@@ -18,10 +19,6 @@ public static class CsocCaseIntakeMapper
         ["Natural Resources Wales"] = "WALES",
         ["Scottish Environment Protection Agency"] = "SCOTLAND",
         ["Northern Ireland Environment Agency"] = "N_IRELAND",
-        ["EA"] = "ENGLAND",
-        ["NRW"] = "WALES",
-        ["SEPA"] = "SCOTLAND",
-        ["NIEA"] = "N_IRELAND",
     };
 
     public static bool IsSubmitted(ComplianceDeclaration declaration) =>
@@ -47,7 +44,8 @@ public static class CsocCaseIntakeMapper
             nation,
             organisationId.ToString("D"),
             producerType,
-            BuildDisplayData(declaration, organisation)
+            BuildDisplayData(declaration, organisation),
+            IntakeSource
         );
     }
 

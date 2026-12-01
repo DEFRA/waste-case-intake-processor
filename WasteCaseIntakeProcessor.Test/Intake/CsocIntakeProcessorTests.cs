@@ -9,6 +9,10 @@ namespace WasteCaseIntakeProcessor.Test.Intake;
 
 public class CsocIntakeProcessorTests
 {
+    private const string AnalyticsEntityId = "cdec_65f1f6570bb08052a8a27b01";
+
+    private const string DeclarationReadId = "65f1f6570bb08052a8a27b01";
+
     private readonly IWasteObligationsClient _wasteObligations = Substitute.For<IWasteObligationsClient>();
     private readonly ICaseManagementClient _caseManagement = Substitute.For<ICaseManagementClient>();
 
@@ -37,11 +41,36 @@ public class CsocIntakeProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_when_entity_id_invalid_throws_non_retryable()
+    {
+        var organisationId = Guid.NewGuid();
+        var processor = CreateProcessor();
+        var analyticsEvent = new WasteObligationsAnalyticsEvent(
+            "evt-1",
+            DeclarationReadId,
+            "compliance_declaration",
+            "submission.created",
+            "compliance_declaration_v1.3",
+            1,
+            organisationId
+        );
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            processor.ProcessAsync(analyticsEvent, TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("invalid-entity-id", exception.Reason);
+        await _wasteObligations
+            .DidNotReceive()
+            .ReadDeclarationAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ProcessAsync_when_declaration_missing_throws_non_retryable()
     {
         var organisationId = Guid.NewGuid();
         _wasteObligations
-            .ReadDeclarationAsync(organisationId, "cdec_x", Arg.Any<CancellationToken>())
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>())
             .Returns((ComplianceDeclaration?)null);
 
         var processor = CreateProcessor();
@@ -57,10 +86,10 @@ public class CsocIntakeProcessorTests
     {
         var organisationId = Guid.NewGuid();
         _wasteObligations
-            .ReadDeclarationAsync(organisationId, "cdec_x", Arg.Any<CancellationToken>())
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>())
             .Returns(
                 new ComplianceDeclaration(
-                    Id: "65f1f6570bb08052a8a27b01",
+                    Id: DeclarationReadId,
                     Version: 1,
                     Status: "Accepted",
                     Organisation: new DeclarationOrganisation(
@@ -84,7 +113,7 @@ public class CsocIntakeProcessorTests
     {
         var organisationId = Guid.NewGuid();
         _wasteObligations
-            .ReadDeclarationAsync(organisationId, "cdec_x", Arg.Any<CancellationToken>())
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>())
             .Returns(SubmittedDeclaration(organisationId));
 
         _caseManagement
@@ -93,31 +122,70 @@ public class CsocIntakeProcessorTests
 
         await CreateProcessor().ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
 
+        await _wasteObligations
+            .Received(1)
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>());
         await _caseManagement.Received(1).CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task ProcessAsync_when_submitted_logs_case_creation()
+    public async Task ProcessAsync_when_submitted_logs_idempotent_replay()
     {
         var organisationId = Guid.NewGuid();
         _wasteObligations
-            .ReadDeclarationAsync(organisationId, "cdec_x", Arg.Any<CancellationToken>())
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>())
             .Returns(SubmittedDeclaration(organisationId));
         _caseManagement
             .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>())
             .Returns(new CaseCreationResult("01JCASE", true));
 
-        using var loggerFactory = LoggerFactory.Create(static builder => builder.SetMinimumLevel(LogLevel.Information));
+        using var provider = new ListLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.SetMinimumLevel(LogLevel.Information);
+            builder.AddProvider(provider);
+        });
         await CreateProcessor(loggerFactory.CreateLogger<CsocIntakeProcessor>())
             .ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
 
-        await _caseManagement.Received(1).CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
+        Assert.Contains(provider.Messages, message => message.Contains("replay: True", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_when_unknown_regulator_throws_non_retryable()
+    {
+        var organisationId = Guid.NewGuid();
+        _wasteObligations
+            .ReadDeclarationAsync(organisationId, DeclarationReadId, Arg.Any<CancellationToken>())
+            .Returns(
+                new ComplianceDeclaration(
+                    Id: DeclarationReadId,
+                    Version: 1,
+                    Status: "Submitted",
+                    Organisation: new DeclarationOrganisation(
+                        Id: organisationId,
+                        RegistrationType: "DirectProducer",
+                        Regulator: "Unknown Regulator",
+                        Name: "Org"
+                    )
+                )
+            );
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            CreateProcessor()
+                .ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("unknown-regulator", exception.Reason);
+        await _caseManagement
+            .DidNotReceive()
+            .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
     }
 
     private static WasteObligationsAnalyticsEvent CreateEvent(Guid organisationId) =>
         new(
             "evt-1",
-            "cdec_x",
+            AnalyticsEntityId,
             "compliance_declaration",
             "submission.created",
             "compliance_declaration_v1.3",
@@ -127,7 +195,7 @@ public class CsocIntakeProcessorTests
 
     private static ComplianceDeclaration SubmittedDeclaration(Guid organisationId) =>
         new(
-            Id: "65f1f6570bb08052a8a27b01",
+            Id: DeclarationReadId,
             Version: 1,
             Status: "Submitted",
             Organisation: new DeclarationOrganisation(

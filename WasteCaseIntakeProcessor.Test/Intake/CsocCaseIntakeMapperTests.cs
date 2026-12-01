@@ -22,6 +22,16 @@ public class CsocCaseIntakeMapperTests
         Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.MapNation("Unknown Regulator"));
     }
 
+    [Theory]
+    [InlineData("EA")]
+    [InlineData("NRW")]
+    [InlineData("SEPA")]
+    [InlineData("NIEA")]
+    public void MapNation_when_regulator_alias_throws(string alias)
+    {
+        Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.MapNation(alias));
+    }
+
     [Fact]
     public void MapNation_when_regulator_missing_throws()
     {
@@ -107,6 +117,7 @@ public class CsocCaseIntakeMapperTests
         var intake = CsocCaseIntakeMapper.Map(declaration);
 
         Assert.Equal("CSoC", intake.CaseType);
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, intake.Source);
         Assert.Equal(declaration.Id, intake.SourceSystemId);
         Assert.Equal("ENGLAND", intake.Nation);
         Assert.Equal(organisationId.ToString("D"), intake.OrgId);

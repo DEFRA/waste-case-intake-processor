@@ -10,6 +10,10 @@ namespace WasteCaseIntakeProcessor.Test.Services;
 
 public class CaseManagementClientTests
 {
+    private const string ClientId = CaseManagementOptions.DefaultClientId;
+
+    private const string AuthKey = "test-intake-api-key";
+
     [Fact]
     public async Task CreateCaseAsync_when_replay_header_returns_replay_result()
     {
@@ -19,33 +23,17 @@ public class CaseManagementClientTests
             new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
-        var sut = new CaseManagementClient(
-            client,
-            Options.Create(
-                new CaseManagementOptions
-                {
-                    BaseUrl = "http://case-management/",
-                    ClientId = "case-intake-processor-csoc",
-                }
-            )
-        );
+        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
-        var request = new CaseIntakeRequest(
-            "CSoC",
-            "source-1",
-            new CompletionEventIntakeRequest("csoc.case.concluded", payload.RootElement.Clone()),
-            "ENGLAND",
-            Guid.NewGuid().ToString("D"),
-            "DIRECT_PRODUCER",
-            new Dictionary<string, CaseDisplayFieldWire>()
-        );
+        var request = CreateRequest(payload);
 
         var result = await sut.CreateCaseAsync(request, TestContext.Current.CancellationToken);
 
         Assert.Equal("01JCASE", result.CaseId);
         Assert.True(result.IdempotentReplay);
-        Assert.Equal("case-intake-processor-csoc", handler.ClientId);
+        Assert.Equal(ClientId, handler.CapturedClientId);
+        Assert.Equal(AuthKey, handler.CapturedAuthKey);
     }
 
     [Fact]
@@ -56,29 +44,10 @@ public class CaseManagementClientTests
             """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
-        var sut = new CaseManagementClient(
-            client,
-            Options.Create(
-                new CaseManagementOptions
-                {
-                    BaseUrl = "http://case-management/",
-                    ClientId = "case-intake-processor-csoc",
-                }
-            )
-        );
+        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
-        var request = new CaseIntakeRequest(
-            "CSoC",
-            "source-1",
-            new CompletionEventIntakeRequest("csoc.case.concluded", payload.RootElement.Clone()),
-            "ENGLAND",
-            Guid.NewGuid().ToString("D"),
-            "DIRECT_PRODUCER",
-            new Dictionary<string, CaseDisplayFieldWire>()
-        );
-
-        var result = await sut.CreateCaseAsync(request, TestContext.Current.CancellationToken);
+        var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
 
         Assert.Equal("01JCASE", result.CaseId);
         Assert.False(result.IdempotentReplay);
@@ -89,32 +58,100 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(HttpStatusCode.BadRequest, """{"title":"Bad Request"}""");
         var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+
+        using var payload = JsonDocument.Parse("{}");
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("case-management-rejected", exception.Reason);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task CreateCaseAsync_when_unauthorised_throws_non_retryable(HttpStatusCode status)
+    {
+        var handler = new StubHandler(status, string.Empty);
+        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+
+        using var payload = JsonDocument.Parse("{}");
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("case-management-unauthorised", exception.Reason);
+    }
+
+    [Fact]
+    public async Task CreateCaseAsync_when_base_url_not_configured_throws_non_retryable()
+    {
+        var client = new HttpClient(new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S"}"""))
+        {
+            BaseAddress = new Uri("http://case-management/"),
+        };
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(
+                new CaseManagementOptions
+                {
+                    BaseUrl = "set-automatically-when-deployed",
+                    ClientId = ClientId,
+                }
+            )
+        );
+
+        using var payload = JsonDocument.Parse("{}");
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("case-management-not-configured", exception.Reason);
+    }
+
+    [Fact]
+    public async Task CreateCaseAsync_when_auth_key_not_configured_omits_auth_header()
+    {
+        var handler = new StubHandler(HttpStatusCode.Created, """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}""");
+        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
         var sut = new CaseManagementClient(
             client,
             Options.Create(
                 new CaseManagementOptions
                 {
                     BaseUrl = "http://case-management/",
-                    ClientId = "case-intake-processor-csoc",
+                    ClientId = ClientId,
                 }
             )
         );
 
         using var payload = JsonDocument.Parse("{}");
-        var request = new CaseIntakeRequest(
+        await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
+
+        Assert.Null(handler.CapturedAuthKey);
+    }
+
+    private static CaseManagementOptions OptionsWithAuth() =>
+        new()
+        {
+            BaseUrl = "http://case-management/",
+            ClientId = ClientId,
+            AuthKey = AuthKey,
+        };
+
+    private static CaseIntakeRequest CreateRequest(JsonDocument payload) =>
+        new(
             "CSoC",
             "source-1",
             new CompletionEventIntakeRequest("csoc.case.concluded", payload.RootElement.Clone()),
             "ENGLAND",
             Guid.NewGuid().ToString("D"),
             "DIRECT_PRODUCER",
-            new Dictionary<string, CaseDisplayFieldWire>()
+            new Dictionary<string, CaseDisplayFieldWire>(),
+            Source: CsocCaseIntakeMapper.IntakeSource
         );
-
-        await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
-            sut.CreateCaseAsync(request, TestContext.Current.CancellationToken)
-        );
-    }
 
     private sealed class StubHandler : HttpMessageHandler
     {
@@ -122,7 +159,9 @@ public class CaseManagementClientTests
         private readonly string _body;
         private readonly IReadOnlyDictionary<string, IEnumerable<string>>? _headers;
 
-        public string? ClientId { get; private set; }
+        public string? CapturedClientId { get; private set; }
+
+        public string? CapturedAuthKey { get; private set; }
 
         public StubHandler(
             HttpStatusCode status,
@@ -140,7 +179,11 @@ public class CaseManagementClientTests
             CancellationToken cancellationToken
         )
         {
-            ClientId = request.Headers.GetValues("x-cdp-client-id").FirstOrDefault();
+            CapturedClientId = request.Headers.GetValues(CaseManagementClient.ClientIdHeader).FirstOrDefault();
+            CapturedAuthKey = request.Headers.TryGetValues(CaseManagementClient.AuthKeyHeader, out var keys)
+                ? keys.FirstOrDefault()
+                : null;
+
             var response = new HttpResponseMessage(_status)
             {
                 Content = new StringContent(_body, Encoding.UTF8, "application/json"),

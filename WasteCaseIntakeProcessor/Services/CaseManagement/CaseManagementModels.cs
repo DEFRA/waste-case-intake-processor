@@ -12,7 +12,8 @@ public sealed record CaseIntakeRequest(
     string Nation,
     string OrgId,
     string ProducerType,
-    IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData
+    IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData,
+    string? Source = null
 );
 
 public sealed record CompletionEventIntakeRequest(string EventType, JsonElement Payload);

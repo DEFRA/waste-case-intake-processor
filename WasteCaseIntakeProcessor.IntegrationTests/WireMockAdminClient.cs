@@ -63,7 +63,10 @@ internal sealed class WireMockAdminClient : IDisposable
                 "url": "/cases",
                 "headers": {
                   "x-cdp-client-id": {
-                    "equalTo": "case-intake-processor-csoc"
+                    "equalTo": "case-intake-processor"
+                  },
+                  "x-cdp-auth-key": {
+                    "equalTo": "local-case-management-intake-key"
                   }
                 }
               },

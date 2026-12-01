@@ -41,7 +41,8 @@ sequenceDiagram
 2. CIP consumes matching events from its queue, reads the declaration from Waste Obligations, and only processes
    declarations in `Submitted` status.
 3. CIP maps the declaration to a Case Management intake request and calls `POST /cases` with `x-cdp-client-id`
-   (unsigned). Case Management deduplicates on `sourceSystemId`.
+   and `x-cdp-auth-key` (see [Case Management caller API keys](https://github.com/DEFRA/waste-regulator-case-management/blob/main/docs/cdp-deployment.md#caller-api-keys)).
+   Case Management deduplicates on `sourceSystemId`.
 4. Domain systems never call Case Management directly.
 
 Because the queue sits in between, a domain system doesn't need Case Management to be available when it publishes an
@@ -62,7 +63,7 @@ event.
 - `floci-init` — creates SNS topic `waste_obligations_analytics_events` and SQS queue
   `waste_case_intake_csoc_analytics_events_queue` with a fan-out subscription (`RawMessageDelivery=true`)
 - Redis
-- WireMock (port `8087`) as a stand-in for Waste Obligations and Case Management until real services are attached
+- WireMock (port `8087`) as a stand-in for Waste Obligations and Case Management, with default stubs in [`compose/wiremock/mappings`](compose/wiremock/mappings)
 - MongoDB
 - This service (intake consumer enabled)
 
@@ -80,8 +81,12 @@ docker compose up --build -d
 | `IntakeEventConsumer__ProcessingEnabled` | `true` to poll the queue; `false` in production templates until CDP wiring is complete |
 | `IntakeEventConsumer__HandledEventTypes__0` | Defaults to `submission.created`; additional types can be added |
 | `CaseManagement__BaseUrl` | Case Management API base URL |
-| `CaseManagement__ClientId` | `x-cdp-client-id` for intake (e.g. `case-intake-processor-csoc`) |
+| `CaseManagement__ClientId` | `x-cdp-client-id` for intake (default `case-intake-processor`, must match CM `Auth__CaseIntakeClientId`) |
+| `CaseManagement__AuthKey` or `AUTH_SHARED_SECRET__CASE_INTAKE` | API key for `x-cdp-auth-key` (same value as on Case Management). Required in CDP; optional locally when WireMock does not check the header. |
+| `CaseManagement__Retry__*`, `CaseManagement__AttemptTimeout__Timeout`, `CaseManagement__TotalRequestTimeout__Timeout` | Optional. Same defaults as Waste Obligations (3 retries on transient failures; POST is not retried). |
 | `AWS_ENDPOINT_URL` / `AWS:ServiceURL` | Local only (`compose` env or `appsettings.Development.json`). **Do not** set in production — the SQS client uses IAM/task role when no custom endpoint is configured. |
+
+CDP app-config and secrets for deployed environments: [docs/cdp-app-config.md](docs/cdp-app-config.md).
 
 Waste Obligations publishes declaration analytics to SNS topic `waste_obligations_analytics_events`; this service uses its
 own queue subscribed to that topic (same pattern as `waste-obligations-notifications`).
@@ -95,6 +100,7 @@ the `read` scope. Search (`GET /compliance-declarations`) is also available for 
 | Setting | Purpose |
 | --- | --- |
 | `WasteObligations__BaseAddress` | Waste Obligations API base address. HTTPS, or HTTP to the local machine. |
+| `WasteObligations__AllowInsecureDockerHttp` | Compose only (`true`): allow HTTP to Docker service hostnames such as `wiremock`. **Do not** set in CDP. |
 | `WasteObligations__ClientId` | This service's client id on the Waste Obligations access list. It must match the id there exactly, including case. |
 | `WasteObligations__ClientSecret` | That client's secret. Provide it as a CDP secret. |
 | `WasteObligations__XApiKey` | Optional, local only. A CDP developer API key, sent as `x-api-key`, for running this service locally against Waste Obligations on a CDP environment through its ephemeral-protected gateway (for dev, `https://ephemeral-protected.api.dev.cdp-int.defra.cloud/waste-obligations/`), as the regulators frontend's `WASTE_OBLIGATIONS_X_API_KEY` does. Leave it unset in deployed environments. |
@@ -129,7 +135,8 @@ dotnet test
 
 Unit tests in `WasteCaseIntakeProcessor.Test` exercise the intake pipeline with mocks and run `WebApplicationFactory`
 for the health endpoint. CI runs this command only; integration tests skip automatically when Docker services are not
-available.
+available (no floci/WireMock/Mongo on the agent). Broader scenario coverage lives in unit tests; run integration tests
+locally when changing the end-to-end path.
 
 ### Integration tests (local)
 

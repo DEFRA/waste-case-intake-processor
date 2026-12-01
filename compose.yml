@@ -41,8 +41,11 @@ services:
 
   wiremock:
     image: wiremock/wiremock:3.13.2-3
+    command: ['--global-response-templating']
     ports:
       - '8087:8080'
+    volumes:
+      - ./compose/wiremock/mappings:/home/wiremock/mappings:ro
     networks:
       - cdp-tenant
 
@@ -81,10 +84,12 @@ services:
       IntakeEventConsumer__WaitTimeSeconds: '1'
       IntakeEventConsumer__PollIntervalSeconds: '1'
       WasteObligations__BaseAddress: http://wiremock:8080/
+      WasteObligations__AllowInsecureDockerHttp: 'true'
       WasteObligations__ClientId: ${WASTE_OBLIGATIONS_CLIENT_ID:-wiremock-reader}
       WasteObligations__ClientSecret: ${WASTE_OBLIGATIONS_CLIENT_SECRET:-local-dev-secret}
       CaseManagement__BaseUrl: http://wiremock:8080/
-      CaseManagement__ClientId: case-intake-processor-csoc
+      CaseManagement__ClientId: case-intake-processor
+      CaseManagement__AuthKey: local-case-management-intake-key
     networks:
       - cdp-tenant
 

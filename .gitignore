@@ -266,4 +266,5 @@ __pycache__/
 .DS_Store
 
 library.db
+.env
 .envrc

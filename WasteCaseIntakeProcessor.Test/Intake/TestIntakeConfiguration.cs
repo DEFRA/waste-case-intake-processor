@@ -12,6 +12,7 @@ internal static class TestIntakeConfiguration
             ["WasteObligations:ClientId"] = "wiremock-reader",
             ["WasteObligations:ClientSecret"] = "integration-test",
             ["CaseManagement:BaseUrl"] = "http://localhost:8087/",
-            ["CaseManagement:ClientId"] = "case-intake-processor-csoc",
+            ["CaseManagement:ClientId"] = "case-intake-processor",
+            ["CaseManagement:AuthKey"] = "local-case-management-intake-key",
         };
 }

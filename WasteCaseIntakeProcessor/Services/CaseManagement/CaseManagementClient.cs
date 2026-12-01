@@ -10,6 +10,8 @@ namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagementOptions> options)
     : ICaseManagementClient
 {
+    public const string ClientIdHeader = "x-cdp-client-id";
+    public const string AuthKeyHeader = "x-cdp-auth-key";
     public const string IdempotentReplayHeader = "X-Idempotent-Replay";
 
     private static readonly JsonSerializerOptions s_jsonOptions = new()
@@ -26,9 +28,24 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
         {
             Content = JsonContent.Create(request, options: s_jsonOptions),
         };
-        message.Headers.TryAddWithoutValidation("x-cdp-client-id", options.Value.ClientId);
+        var settings = options.Value;
+        if (!settings.HasCreateAccess)
+        {
+            throw new IntakeEventProcessingException("case-management-not-configured");
+        }
+
+        message.Headers.TryAddWithoutValidation(ClientIdHeader, settings.ClientId);
+        if (settings.HasAuthKey)
+        {
+            message.Headers.TryAddWithoutValidation(AuthKeyHeader, settings.AuthKey);
+        }
 
         using var response = await client.SendAsync(message, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new IntakeEventProcessingException("case-management-unauthorised");
+        }
+
         if (response.StatusCode == HttpStatusCode.BadRequest)
         {
             throw new IntakeEventProcessingException("case-management-rejected");

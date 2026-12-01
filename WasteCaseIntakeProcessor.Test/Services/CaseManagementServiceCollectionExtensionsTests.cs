@@ -16,12 +16,13 @@ public class CaseManagementServiceCollectionExtensionsTests
                 new Dictionary<string, string?>
                 {
                     ["CaseManagement:BaseUrl"] = "http://case-management/",
-                    ["CaseManagement:ClientId"] = "case-intake-processor-csoc",
+                    ["CaseManagement:ClientId"] = CaseManagementOptions.DefaultClientId,
                 }
             )
             .Build();
 
         var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(configuration);
         services.AddCaseManagementClient(configuration);
 
         using var provider = services.BuildServiceProvider();
@@ -29,7 +30,30 @@ public class CaseManagementServiceCollectionExtensionsTests
         var client = provider.GetRequiredService<ICaseManagementClient>();
 
         Assert.Equal("http://case-management/", options.BaseUrl);
-        Assert.Equal("case-intake-processor-csoc", options.ClientId);
+        Assert.Equal(CaseManagementOptions.DefaultClientId, options.ClientId);
+        Assert.IsType<CaseManagementClient>(client);
+    }
+
+    [Fact]
+    public void AddCaseManagementClient_when_base_url_is_placeholder_registers_without_uri_error()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["CaseManagement:BaseUrl"] = "set-automatically-when-deployed",
+                    ["CaseManagement:ClientId"] = CaseManagementOptions.DefaultClientId,
+                }
+            )
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddCaseManagementClient(configuration);
+
+        using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<ICaseManagementClient>();
+
         Assert.IsType<CaseManagementClient>(client);
     }
 }

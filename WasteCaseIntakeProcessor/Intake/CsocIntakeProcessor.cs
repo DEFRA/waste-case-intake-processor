@@ -18,9 +18,10 @@ public sealed class CsocIntakeProcessor(
             throw new IntakeEventProcessingException("missing-organisation-id");
         }
 
+        var declarationId = ComplianceDeclarationAnalyticsIds.ToReadId(analyticsEvent.EntityId);
         var declaration = await wasteObligationsClient.ReadDeclarationAsync(
             organisationId,
-            analyticsEvent.EntityId,
+            declarationId,
             cancellationToken
         );
 

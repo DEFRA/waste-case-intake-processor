@@ -20,6 +20,8 @@ public sealed class CsocIntakePipelineTests
 
     private const string DeclarationEntityId = "cdec_65f1f6570bb08052a8a27b01";
 
+    private const string DeclarationReadId = "65f1f6570bb08052a8a27b01";
+
     [Fact]
     public async Task When_submission_created_enqueued_intake_posts_completion_event_and_empties_queue()
     {
@@ -30,7 +32,7 @@ public sealed class CsocIntakePipelineTests
 
         using var wireMock = WireMockAdminClient.Create();
         await wireMock.ResetAsync(cancellationToken);
-        await wireMock.RegisterDeclarationStubAsync(organisationId, DeclarationEntityId, cancellationToken);
+        await wireMock.RegisterDeclarationStubAsync(organisationId, DeclarationReadId, cancellationToken);
         await wireMock.RegisterCaseCreationStubAsync(cancellationToken);
 
         await using var factory = CreateIntakeFactory();
@@ -59,6 +61,10 @@ public sealed class CsocIntakePipelineTests
         Assert.Equal(JsonValueKind.Object, completionEvent.GetProperty("payload").ValueKind);
         Assert.False(root.TryGetProperty("callbackUrl", out _));
         Assert.Equal(organisationId.ToString("D"), root.GetProperty("orgId").GetString());
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, root.GetProperty("source").GetString());
+        Assert.Equal("ENGLAND", root.GetProperty("nation").GetString());
+        Assert.Equal("DIRECT_PRODUCER", root.GetProperty("producerType").GetString());
+        Assert.Equal(DeclarationReadId, root.GetProperty("sourceSystemId").GetString());
     }
 
     private static WebApplicationFactory<Program> CreateIntakeFactory() =>
@@ -67,6 +73,7 @@ public sealed class CsocIntakePipelineTests
             builder.UseSetting(WebHostDefaults.EnvironmentKey, "Development");
             builder.UseSetting("WasteObligations:ClientId", "wiremock-reader");
             builder.UseSetting("WasteObligations:ClientSecret", "integration-test");
+            builder.UseSetting("CaseManagement:AuthKey", "local-case-management-intake-key");
             builder.UseSetting("Mongo:DatabaseUri", "mongodb://127.0.0.1:27017");
         });
 
