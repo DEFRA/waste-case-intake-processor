@@ -3,8 +3,9 @@
 This deployable is the **CSoC Case Intake Processor (CIP)**. It listens for Waste Obligations compliance declaration
 analytics events and (in later work) creates cases in Case Management. Other case types will use separate processors.
 
-> **Status:** queue plumbing, an SQS consumer for `submission.created` events and a Waste Obligations read client are
-> implemented. Case Management `POST /cases` is not implemented yet ([AMCR-667](https://eaflood.atlassian.net/browse/AMCR-667)).
+> **Status:** queue plumbing, an SQS consumer for `submission.created` events, a Waste Obligations read client, admin
+> access and the CSoC import's extract run (read and count only) are implemented. Case Management `POST /cases` is
+> not implemented yet ([AMCR-667](https://eaflood.atlassian.net/browse/AMCR-667)).
 
 - [How it works](#how-it-works)
 - [Local development](#local-development)
@@ -116,6 +117,16 @@ service has finished starting. `/health` stays anonymous.
 The client id must match exactly, including case. With no clients, every admin call is refused: that is how admin
 access is switched off. The list isn't checked at start-up, so a malformed entry doesn't stop the service; that client
 just can't authenticate.
+
+### CSoC import
+
+| Route | Role | What it does |
+| --- | --- | --- |
+| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter) and logs a summary: Waste Obligations' total, declarations fetched, pages and duration. If Waste Obligations keeps returning full pages more than 10 pages past its total, the run stops and logs a warning. Nothing is stored yet. `409` if a run is already in progress on this instance; `503` if the Waste Obligations settings aren't set. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | Not implemented yet (`501`). |
+
+A run is kept in memory: a restart loses it, and the one-run-at-a-time check covers only the instance that received
+the call.
 
 ### Running
 

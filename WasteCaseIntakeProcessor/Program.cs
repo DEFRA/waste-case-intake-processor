@@ -5,6 +5,7 @@ using MongoDB.Driver.Authentication.AWS;
 using Serilog;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.Config;
+using WasteCaseIntakeProcessor.CsocImport;
 using WasteCaseIntakeProcessor.Endpoints;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Startup;
@@ -61,6 +62,7 @@ static void ConfigureServices(WebApplicationBuilder builder)
 
     services.AddHealthChecks();
     services.AddAdminAccess(configuration);
+    services.AddCsocImport();
     services.AddIntakeEventConsumer(configuration);
 }
 
@@ -117,5 +119,5 @@ static void ConfigureMiddleware(WebApplication app)
 static void ConfigureEndpoints(WebApplication app)
 {
     app.MapHealthChecks("/health", new HealthCheckOptions());
-    app.MapAdminEndpoints();
+    app.MapAdminEndpoints().MapCsocImportEndpoints();
 }
