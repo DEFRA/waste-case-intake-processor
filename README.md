@@ -111,7 +111,7 @@ service has finished starting. `/health` stays anonymous.
 | Setting | Purpose |
 | --- | --- |
 | `Acl__Clients__<clientId>__Type` | `ApiKey`. |
-| `Acl__Clients__<clientId>__Secret` | The client's secret. Provide it as a CDP secret. |
+| `Acl__Clients__<clientId>__Secret` | The client's secret. Provide it as a CDP secret. Generate it with `openssl rand -hex 32`. |
 | `Acl__Clients__<clientId>__Scopes__0` (`__1`, …) | `admin:run` to start runs, `admin:read` to read them. A client that needs both lists both. |
 
 The client id must match exactly, including case. With no clients, every admin call is refused: that is how admin
