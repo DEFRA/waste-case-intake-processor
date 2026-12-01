@@ -14,6 +14,11 @@ public class HealthEndpointTest
             builder.UseSetting("AWS:ServiceURL", "http://localhost:4566");
             builder.UseSetting("AWS:Region", "eu-west-2");
             builder.UseSetting("IntakeEventConsumer:ProcessingEnabled", "false");
+            builder.UseSetting("WasteObligations:BaseAddress", "http://localhost:8087/");
+            builder.UseSetting("WasteObligations:ClientId", "wiremock-reader");
+            builder.UseSetting("WasteObligations:ClientSecret", "integration-test");
+            builder.UseSetting("CaseManagement:BaseUrl", "http://localhost:8087/");
+            builder.UseSetting("CaseManagement:ClientId", "case-intake-processor-csoc");
         });
         using var client = factory.CreateClient();
 
