@@ -398,6 +398,60 @@ public class WasteObligationsClientTests
         Assert.True(options.HasReadAccess);
     }
 
+    private const string SingleDeclaration = """
+        {
+          "id": "68d3f0c2a1b2c3d4e5f60718",
+          "version": 2,
+          "status": "Submitted",
+          "organisation": {
+            "id": "6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b",
+            "registrationType": "DirectProducer",
+            "regulator": "Environment Agency",
+            "name": "Example Packaging Ltd"
+          }
+        }
+        """;
+
+    [Fact]
+    public async Task ReadDeclarationAsync_when_found_returns_declaration()
+    {
+        var organisationId = Guid.Parse("6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b");
+        var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.OK, SingleDeclaration);
+        var client = CreateClient(handler);
+
+        var declaration = await client.ReadDeclarationAsync(
+            organisationId,
+            "68d3f0c2a1b2c3d4e5f60718",
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.NotNull(declaration);
+        Assert.Equal("Submitted", declaration.Status);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(
+            new Uri(
+                BaseAddress
+                    + "organisations/6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b/compliance-declarations/68d3f0c2a1b2c3d4e5f60718"
+            ),
+            request.RequestUri
+        );
+    }
+
+    [Fact]
+    public async Task ReadDeclarationAsync_when_not_found_returns_null()
+    {
+        var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.NotFound, string.Empty);
+        var client = CreateClient(handler);
+
+        var declaration = await client.ReadDeclarationAsync(
+            Guid.NewGuid(),
+            "missing",
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Null(declaration);
+    }
+
     private static StubHttpMessageHandler RespondWithSampleWhere(string original, string replacement)
     {
         Assert.True(
