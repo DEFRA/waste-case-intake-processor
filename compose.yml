@@ -39,6 +39,13 @@ services:
     networks:
       - cdp-tenant
 
+  wiremock:
+    image: wiremock/wiremock:3.13.2-3
+    ports:
+      - '8087:8080'
+    networks:
+      - cdp-tenant
+
   mongodb:
     image: mongo:7.0.28
     networks:
@@ -59,6 +66,8 @@ services:
         condition: service_completed_successfully
       mongodb:
         condition: service_started
+      wiremock:
+        condition: service_started
     env_file:
       - 'compose/aws.env'
     environment:
@@ -71,6 +80,11 @@ services:
       IntakeEventConsumer__QueueUrl: http://floci:4566/000000000000/waste_case_intake_csoc_analytics_events_queue
       IntakeEventConsumer__WaitTimeSeconds: '1'
       IntakeEventConsumer__PollIntervalSeconds: '1'
+      WasteObligations__BaseAddress: http://wiremock:8080/
+      WasteObligations__ClientId: ${WASTE_OBLIGATIONS_CLIENT_ID:-wiremock-reader}
+      WasteObligations__ClientSecret: ${WASTE_OBLIGATIONS_CLIENT_SECRET:-local-dev-secret}
+      CaseManagement__BaseUrl: http://wiremock:8080/
+      CaseManagement__ClientId: case-intake-processor-csoc
     networks:
       - cdp-tenant
 
