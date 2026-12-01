@@ -111,9 +111,7 @@ public class CsocIntakeProcessorTests
         await CreateProcessor(loggerFactory.CreateLogger<CsocIntakeProcessor>())
             .ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
 
-        await _caseManagement
-            .Received(1)
-            .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
+        await _caseManagement.Received(1).CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
     }
 
     private static WasteObligationsAnalyticsEvent CreateEvent(Guid organisationId) =>
