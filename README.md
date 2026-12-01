@@ -128,6 +128,12 @@ just can't authenticate.
 A run is kept in memory: a restart loses it, and the one-run-at-a-time check covers only the instance that received
 the call.
 
+### Calling the API with Bruno
+
+The [Bruno](https://www.usebruno.com/) collection in [bruno/](bruno/) calls the health check and the admin endpoints,
+with `local` and `dev` environments. Open Bruno, click "Open collection" and select the [`bruno/`](bruno/) folder. See
+the [collection documentation](bruno/opencollection.yml) for the admin client and the secrets each environment needs.
+
 ### Running
 
 ```bash
