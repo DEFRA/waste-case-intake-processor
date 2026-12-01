@@ -101,6 +101,22 @@ and `Acl__Clients__<clientId>__Scopes__0=read` in its own secrets. The service s
 client refuses to send until they are set. Locally, a Waste Obligations instance started with its development settings
 accepts `Developer` / `developer-pwd`.
 
+### Admin access
+
+Routes under `/admin` need Basic credentials for a client on this service's own access list. A call without valid
+credentials gets `401`, and a client without the route's role gets `403`; an authorised call gets `503` until the
+service has finished starting. `/health` stays anonymous.
+
+| Setting | Purpose |
+| --- | --- |
+| `Acl__Clients__<clientId>__Type` | `ApiKey`. |
+| `Acl__Clients__<clientId>__Secret` | The client's secret. Provide it as a CDP secret. |
+| `Acl__Clients__<clientId>__Scopes__0` (`__1`, …) | `admin:run` to start runs, `admin:read` to read them. A client that needs both lists both. |
+
+The client id must match exactly, including case. With no clients, every admin call is refused: that is how admin
+access is switched off. The list isn't checked at start-up, so a malformed entry doesn't stop the service; that client
+just can't authenticate.
+
 ### Running
 
 ```bash
