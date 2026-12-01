@@ -18,7 +18,7 @@ public static class CsocImportEndpoints
         import
             .MapGet(
                 "/runs/{runId}",
-                () =>
+                (string runId) =>
                     Results.Problem(
                         statusCode: StatusCodes.Status501NotImplemented,
                         detail: "Reading a run is not implemented yet."

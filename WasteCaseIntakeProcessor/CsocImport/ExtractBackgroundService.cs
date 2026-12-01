@@ -30,16 +30,19 @@ public sealed class ExtractBackgroundService(
             var result = await scope.ServiceProvider.GetRequiredService<IDeclarationExtractor>().Extract(stoppingToken);
 
             if (result.StoppedAtPageLimit)
-                logger.LogWarning(
-                    "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {Total}, fetched {Fetched} in {Pages} pages, {DurationMs} ms; Waste Obligations kept returning full pages past its total",
-                    run.RunId,
-                    run.StartedBy,
-                    result.Total,
-                    result.Fetched,
-                    result.Pages,
-                    duration.ElapsedMilliseconds
-                );
-            else
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                    logger.LogWarning(
+                        "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {Total}, fetched {Fetched} in {Pages} pages, {DurationMs} ms; Waste Obligations kept returning full pages past its total",
+                        run.RunId,
+                        run.StartedBy,
+                        result.Total,
+                        result.Fetched,
+                        result.Pages,
+                        duration.ElapsedMilliseconds
+                    );
+            }
+            else if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation(
                     "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {Total}, fetched {Fetched} in {Pages} pages, {DurationMs} ms",
                     run.RunId,
