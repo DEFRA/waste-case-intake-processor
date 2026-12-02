@@ -13,7 +13,8 @@ public sealed class ExtractBackgroundService(
     ApplicationStartup startup,
     ExtractRuns runs,
     IServiceScopeFactory scopeFactory,
-    ILogger<ExtractBackgroundService> logger
+    ILogger<ExtractBackgroundService> logger,
+    TimeSpan? heartbeatInterval = null
 ) : StartupBackgroundService(startup)
 {
     // Recording an outcome while the service stops can't use the stopping token, which is already cancelled.
@@ -30,18 +31,31 @@ public sealed class ExtractBackgroundService(
         var duration = Stopwatch.StartNew();
         var progress = new LatestCounts();
         using var scope = scopeFactory.CreateScope();
+        using var running = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        using var stopHeartbeat = new CancellationTokenSource();
+        var lease = new LeaseState();
+        var heartbeat = KeepLease(scope, run, lease, running, stopHeartbeat.Token);
         try
         {
-            var counts = await scope
-                .ServiceProvider.GetRequiredService<IDeclarationExtractor>()
-                .Extract(run.RunId, progress, stoppingToken);
+            ExtractCounts counts;
+            try
+            {
+                counts = await scope
+                    .ServiceProvider.GetRequiredService<IDeclarationExtractor>()
+                    .Extract(run.RunId, progress, running.Token);
+            }
+            finally
+            {
+                await stopHeartbeat.CancelAsync();
+                await heartbeat;
+            }
 
             var incomplete = IncompleteReason(counts);
             var status = incomplete is null ? StagingRunStatus.Succeeded : StagingRunStatus.Incomplete;
             if (await Record(scope, run, status, counts, error: null))
                 LogFinished(run, counts, incomplete, duration.ElapsedMilliseconds);
         }
-        catch (StagingRunLostException exception)
+        catch (Exception exception) when (exception is StagingRunLostException || lease.Lost)
         {
             logger.LogWarning(
                 exception,
@@ -80,6 +94,47 @@ public sealed class ExtractBackgroundService(
                 progress.Latest,
                 new StagingRunError { Type = exception.GetType().Name, StatusCode = statusCode }
             );
+        }
+    }
+
+    // Renews the lease on a timer, so a slow page can't let it lapse; stops the run if another run has taken over.
+    private async Task KeepLease(
+        IServiceScope scope,
+        ExtractRun run,
+        LeaseState lease,
+        CancellationTokenSource running,
+        CancellationToken stop
+    )
+    {
+        var interval = heartbeatInterval ?? StagingRunStore.HeartbeatInterval;
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(interval, stop);
+                var renewed = await scope
+                    .ServiceProvider.GetRequiredService<IStagingRunStore>()
+                    .RenewLease(run.RunId, progress: null, stop);
+                if (!renewed)
+                {
+                    lease.Lost = true;
+                    await running.CancelAsync();
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(
+                    exception,
+                    "CSoC extract run {RunId} could not renew its lease: {ErrorType}",
+                    run.RunId,
+                    exception.GetType().Name
+                );
+            }
         }
     }
 
@@ -164,6 +219,11 @@ public sealed class ExtractBackgroundService(
                 counts.Unchanged,
                 durationMs
             );
+    }
+
+    private sealed class LeaseState
+    {
+        public volatile bool Lost;
     }
 
     // Keeps the counts the extractor last reported, synchronously (Progress<T> would post them to the thread pool).

@@ -135,10 +135,10 @@ just can't authenticate.
 | `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, inserted, updated, unchanged, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
 
 Runs are recorded in the `stagingRuns` collection, which is also the lock: only one run per case type can be running, on
-any instance. A running run renews a 5-minute lease each time it reads a page, before staging it, so a run that another
-start has taken over writes nothing more. If the service stops normally mid-run, it records the run as `Interrupted`
-itself; if its instance crashes, the next start marks the run `Interrupted` once the lease has lapsed. Run records hold
-no personal data.
+any instance. A running run renews its 5-minute lease every minute, and each time it reads a page; if a renewal finds
+that another start has taken over, the run stops. If the service stops normally mid-run, it records the run as
+`Interrupted` itself; if its instance crashes, the next start marks the run `Interrupted` once the lease has lapsed. Run
+records hold no personal data.
 
 ### Calling the API with Bruno
 

@@ -282,12 +282,96 @@ public class ExtractBackgroundServiceTests
     private bool FinishWasCalled() =>
         _store.ReceivedCalls().Any(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.Finish));
 
+    [Fact]
+    public async Task Run_renews_the_lease_on_a_timer_while_the_extract_runs_and_stops_after()
+    {
+        RenewLeaseReturns(true);
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(400, TestContext.Current.CancellationToken);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        var renewals = HeartbeatRenewals();
+        Assert.True(renewals >= 3, $"expected the lease renewed during the run, got {renewals}");
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(renewals, HeartbeatRenewals());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_heartbeat_finds_the_run_taken_over_stops_the_extract_and_records_nothing()
+    {
+        RenewLeaseReturns(false);
+        var cancelled = new TaskCompletionSource();
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var token = call.Arg<CancellationToken>();
+                token.Register(() => cancelled.TrySetResult());
+                await Task.Delay(Timeout.Infinite, token);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await Eventually.True(() => _log.Entries.Count == 1, "the warning");
+        var warning = Assert.Single(_log.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("lease", warning.Message, StringComparison.Ordinal);
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_a_timed_renewal_fails_keeps_going()
+    {
+        _store
+            .RenewLease("run-1", null, Arg.Any<CancellationToken>())
+            .Returns(_ => throw new TimeoutException("Mongo is unreachable."), _ => Task.FromResult(true));
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(300, TestContext.Current.CancellationToken);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
+        Assert.Contains(_log.Entries, entry => entry.Level == LogLevel.Warning && entry.Exception is TimeoutException);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    private void RenewLeaseReturns(bool renewed) =>
+        _store.RenewLease(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(renewed);
+
+    private int HeartbeatRenewals() =>
+        _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.RenewLease));
+
     private void ExtractReturns(ExtractCounts counts) =>
         _extractor
             .Extract(Arg.Any<string>(), Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
             .Returns(counts);
 
-    private async Task<ExtractBackgroundService> StartService(ApplicationStartup? startup = null)
+    private async Task<ExtractBackgroundService> StartService(
+        ApplicationStartup? startup = null,
+        TimeSpan? heartbeat = null
+    )
     {
         if (startup is null)
         {
@@ -300,7 +384,8 @@ public class ExtractBackgroundServiceTests
             startup,
             _runs,
             provider.GetRequiredService<IServiceScopeFactory>(),
-            _log
+            _log,
+            heartbeat ?? StagingRunStore.HeartbeatInterval
         );
         await service.StartAsync(TestContext.Current.CancellationToken);
         return service;

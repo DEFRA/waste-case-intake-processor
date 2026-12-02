@@ -48,6 +48,9 @@ public sealed class StagingRunStore(
     /// <summary>How long a run holds the lock without renewing it. A run renews it after each page it reads.</summary>
     public static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
+    /// <summary>How often a running run renews its lease, whatever it is doing.</summary>
+    public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromMinutes(1);
+
     private static readonly FilterDefinitionBuilder<StagingRun> s_filter = Builders<StagingRun>.Filter;
     private static readonly UpdateDefinitionBuilder<StagingRun> s_update = Builders<StagingRun>.Update;
 
