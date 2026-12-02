@@ -5,6 +5,7 @@ using MongoDB.Driver.Authentication.AWS;
 using Serilog;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Startup;
 using WasteCaseIntakeProcessor.Utils;
 using WasteCaseIntakeProcessor.Utils.Http;
@@ -97,6 +98,7 @@ static void ConfigureMongo(IServiceCollection services, IConfiguration configura
         .ValidateOnStart();
 
     services.AddSingleton<IMongoDbClientFactory, MongoDbClientFactory>();
+    services.AddStaging();
 }
 
 [ExcludeFromCodeCoverage]
