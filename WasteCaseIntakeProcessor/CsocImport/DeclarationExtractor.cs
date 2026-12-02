@@ -61,8 +61,9 @@ public sealed class DeclarationExtractor(
                 pageLimit = (int)Math.Ceiling(page.Total / (double)PageSize) + PageLimitMargin;
             }
 
-            // Before staging: a run that another start has taken over must not write what it just read.
-            if (!await runs.RenewLease(runId, cancellationToken))
+            // Before staging: a run that another start has taken over must not write what it just read. The counts so
+            // far go with it, so a read of the run shows progress.
+            if (!await runs.RenewLease(runId, counts, cancellationToken))
                 throw new StagingRunLostException(runId);
 
             counts = await Stage(runId, page, counts, cancellationToken);

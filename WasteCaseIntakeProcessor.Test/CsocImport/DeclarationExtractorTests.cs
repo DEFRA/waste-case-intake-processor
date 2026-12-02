@@ -26,7 +26,7 @@ public class DeclarationExtractorTests
         _staging
             .Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>())
             .Returns(StagingUpsertOutcome.Inserted);
-        _runs.RenewLease(RunId, Arg.Any<CancellationToken>()).Returns(true);
+        _runs.RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
     [Fact]
@@ -268,17 +268,36 @@ public class DeclarationExtractorTests
 
         await Extract();
 
-        await _runs.Received(2).RenewLease(RunId, Arg.Any<CancellationToken>());
+        await _runs.Received(2).RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>());
         Assert.Equal([100, 150, 150], _progress.Select(progress => progress.Fetched));
         Assert.Null(_progress[0].TotalAtEnd);
         Assert.Equal(150, _progress[^1].TotalAtEnd);
     }
 
     [Fact]
+    public async Task Extract_saves_the_counts_so_far_each_time_it_renews_the_lease()
+    {
+        Respond(Declarations.Page(100, 150, 1), Declarations.Page(50, 150, 2));
+
+        await Extract();
+
+        var saved = _runs
+            .ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.RenewLease))
+            .Select(call => (ExtractCounts)call.GetArguments()[1]!)
+            .ToList();
+        Assert.Equal(
+            [(150, 0, 0), (150, 100, 1)],
+            saved.Select(counts => (counts.TotalAtStart, counts.Fetched, counts.Pages))
+        );
+        Assert.Equal(100, saved[1].Inserted);
+    }
+
+    [Fact]
     public async Task Extract_when_the_lease_was_lost_stops_reading()
     {
         Respond(Declarations.Page(100, 300, 1), Declarations.Page(100, 300, 2));
-        _runs.RenewLease(RunId, Arg.Any<CancellationToken>()).Returns(false);
+        _runs.RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>()).Returns(false);
 
         var exception = await Assert.ThrowsAsync<StagingRunLostException>(Extract);
 
@@ -294,7 +313,7 @@ public class DeclarationExtractorTests
         // A run that another start has taken over must not write the page it read: the other run may already have
         // staged newer versions of those records.
         Respond(Declarations.Page(3, total: 3));
-        _runs.RenewLease(RunId, Arg.Any<CancellationToken>()).Returns(false);
+        _runs.RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>()).Returns(false);
 
         await Assert.ThrowsAsync<StagingRunLostException>(Extract);
 

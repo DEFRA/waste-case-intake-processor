@@ -134,7 +134,7 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
         var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
         _clock.Advance(TimeSpan.FromMinutes(4));
 
-        var renewed = await store.RenewLease(run!.Id, Token);
+        var renewed = await store.RenewLease(run!.Id, progress: null, Token);
 
         Assert.True(renewed);
         Assert.Equal(
@@ -155,7 +155,48 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
         _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
         await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
 
-        Assert.False(await store.RenewLease(abandoned!.Id, Token));
+        Assert.False(await store.RenewLease(abandoned!.Id, Counts(), Token));
+        Assert.Null((await store.Get(abandoned.Id, Token))!.Extract);
+    }
+
+    [Fact]
+    public async Task RenewLease_with_progress_saves_the_counts_while_running()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        await store.RenewLease(run!.Id, Counts() with { TotalAtEnd = null }, Token);
+
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Running, stored!.Status);
+        Assert.Equal(Counts() with { TotalAtEnd = null }, stored.Extract);
+    }
+
+    [Fact]
+    public async Task RenewLease_without_progress_keeps_the_saved_counts()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.RenewLease(run!.Id, Counts(), Token);
+
+        await store.RenewLease(run.Id, progress: null, Token);
+
+        Assert.Equal(Counts(), (await store.Get(run.Id, Token))!.Extract);
+    }
+
+    [Fact]
+    public async Task TryStart_when_it_interrupts_a_run_with_a_lapsed_lease_keeps_that_runs_last_counts()
+    {
+        var store = CreateStore();
+        var crashed = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.RenewLease(crashed!.Id, Counts(), Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var stored = await store.Get(crashed.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Equal(Counts(), stored.Extract);
     }
 
     [Fact]

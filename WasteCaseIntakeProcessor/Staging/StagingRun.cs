@@ -35,7 +35,9 @@ public sealed record StagingRun
     /// </summary>
     public required DateTime LeaseExpiresAt { get; init; }
 
-    /// <summary>An extract run's counts, once it has finished.</summary>
+    /// <summary>
+    /// An extract run's counts: so far while it runs (saved with each lease renewal), final once it has ended.
+    /// </summary>
     public ExtractCounts? Extract { get; init; }
 
     /// <summary>Why a <see cref="StagingRunStatus.Failed"/> run failed.</summary>

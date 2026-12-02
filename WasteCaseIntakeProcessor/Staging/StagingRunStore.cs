@@ -12,8 +12,11 @@ public interface IStagingRunStore
     /// </summary>
     Task<StagingRun?> TryStart(string caseType, string kind, string startedBy, CancellationToken cancellationToken);
 
-    /// <summary>Moves a running run's lease on. False if the run is no longer running, so it must stop.</summary>
-    Task<bool> RenewLease(string runId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Moves a running run's lease on and, if given, saves its counts so far, so a read shows progress and a run that
+    /// stops mid-way keeps them. False if the run is no longer running, so it must stop.
+    /// </summary>
+    Task<bool> RenewLease(string runId, ExtractCounts? progress, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records how a running run ended. False, and nothing changes, if the run is no longer running (its lease lapsed
@@ -87,13 +90,13 @@ public sealed class StagingRunStore(
         }
     }
 
-    public async Task<bool> RenewLease(string runId, CancellationToken cancellationToken)
+    public async Task<bool> RenewLease(string runId, ExtractCounts? progress, CancellationToken cancellationToken)
     {
-        var result = await Collection.UpdateOneAsync(
-            Running(runId),
-            s_update.Set(x => x.LeaseExpiresAt, Now() + LeaseDuration),
-            cancellationToken: cancellationToken
-        );
+        var update = s_update.Set(x => x.LeaseExpiresAt, Now() + LeaseDuration);
+        if (progress is not null)
+            update = update.Set(x => x.Extract, progress);
+
+        var result = await Collection.UpdateOneAsync(Running(runId), update, cancellationToken: cancellationToken);
 
         return result.MatchedCount == 1;
     }
