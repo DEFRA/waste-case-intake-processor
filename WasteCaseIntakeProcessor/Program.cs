@@ -8,6 +8,7 @@ using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.CsocImport;
 using WasteCaseIntakeProcessor.Endpoints;
 using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Startup;
 using WasteCaseIntakeProcessor.Utils;
 using WasteCaseIntakeProcessor.Utils.Http;
@@ -87,6 +88,7 @@ static void ConfigureHttpClients(IServiceCollection services, IConfiguration con
 
     // Register typed HTTP clients here with AddHttpClientWithTracing or AddHttpClientWithProxy.
     services.AddWasteObligationsClient(configuration);
+    services.AddCaseManagementClient(configuration);
 }
 
 [ExcludeFromCodeCoverage]

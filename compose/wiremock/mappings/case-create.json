@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/cases",
+    "headers": {
+      "x-cdp-client-id": {
+        "equalTo": "case-intake-processor"
+      },
+      "x-cdp-auth-key": {
+        "equalTo": "local-case-management-intake-key"
+      }
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "id": "01JCASE",
+      "caseType": "CSoC",
+      "stateId": "SUBMITTED"
+    }
+  }
+}

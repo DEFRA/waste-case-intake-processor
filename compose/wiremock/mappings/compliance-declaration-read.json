@@ -1,0 +1,25 @@
+{
+  "priority": 1,
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/organisations/[0-9a-fA-F\\-]{36}/compliance-declarations/[0-9a-fA-F]{24}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "id": "{{request.pathSegments.[3]}}",
+      "version": 1,
+      "status": "Submitted",
+      "organisation": {
+        "id": "{{request.pathSegments.[1]}}",
+        "registrationType": "DirectProducer",
+        "regulator": "Environment Agency",
+        "name": "Acme Packaging Ltd"
+      }
+    },
+    "transformers": ["response-template"]
+  }
+}

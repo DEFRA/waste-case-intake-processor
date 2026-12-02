@@ -20,6 +20,7 @@ public sealed record ComplianceDeclaration(
     int? ObligationYear = null,
     string? SubmitterName = null,
     DeclarationOrganisation? Organisation = null,
+    decimal? ObligationCoveragePercentage = null,
     IReadOnlyList<DeclarationAuditEntry>? Audit = null
 );
 

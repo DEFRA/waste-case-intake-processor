@@ -62,10 +62,16 @@ public sealed class WasteObligationsOptions : HttpStandardResilienceOptions
         }
     }
 
-    private static bool SecureAddress(string value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
-        && string.IsNullOrEmpty(uri.UserInfo);
+    private static bool SecureAddress(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+
+        if (uri.Scheme == Uri.UriSchemeHttps)
+            return true;
+
+        return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+    }
 
     private static bool Configured(string value) =>
         !string.IsNullOrWhiteSpace(value) && !value.StartsWith(Placeholder, StringComparison.Ordinal);
