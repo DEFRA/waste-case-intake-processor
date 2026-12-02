@@ -162,6 +162,37 @@ public class StagingSourceRecordStoreTests(MongoIntegrationFixture mongo) : ICla
         await Collection().Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(Token);
 
     [Fact]
+    public async Task Upsert_when_a_newer_version_is_staged_writes_nothing_and_says_so()
+    {
+        var store = CreateStore();
+        await store.Upsert(Record(version: 2, status: "Accepted", runId: "run-2"), Token);
+        var before = Assert.Single(await RawDocuments());
+
+        var outcome = await store.Upsert(Record(version: 1, status: "Submitted", runId: "run-1"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Older, outcome);
+        Assert.Equal(before, Assert.Single(await RawDocuments()));
+    }
+
+    [Fact]
+    public async Task Upsert_when_the_staged_version_is_the_same_still_replaces_a_changed_payload()
+    {
+        var store = CreateStore();
+        await store.Upsert(Record(version: 2, status: "Accepted", runId: "run-1"), Token);
+
+        var outcome = await store.Upsert(
+            Record(version: 2, status: "Accepted", runId: "run-2") with
+            {
+                Payload = Payload("Accepted").Add("businessCountry", "GB-WLS"),
+            },
+            Token
+        );
+
+        Assert.Equal(StagingUpsertOutcome.Updated, outcome);
+        Assert.Equal("GB-WLS", Assert.Single(await RawDocuments())["payload"]["businessCountry"].AsString);
+    }
+
+    [Fact]
     public async Task Upsert_when_status_is_missing_stores_it_as_null_and_compares_it()
     {
         var store = CreateStore();

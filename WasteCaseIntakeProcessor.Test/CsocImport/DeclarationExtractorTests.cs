@@ -75,12 +75,13 @@ public class DeclarationExtractorTests
                 StagingUpsertOutcome.Inserted,
                 StagingUpsertOutcome.Updated,
                 StagingUpsertOutcome.Unchanged,
-                StagingUpsertOutcome.Unchanged
+                StagingUpsertOutcome.Older
             );
 
         var counts = await Extract();
 
-        Assert.Equal((1, 1, 2), (counts.Inserted, counts.Updated, counts.Unchanged));
+        Assert.Equal((1, 1, 1), (counts.Inserted, counts.Updated, counts.Unchanged));
+        Assert.Equal(4, counts.Fetched);
     }
 
     [Fact]

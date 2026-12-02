@@ -47,4 +47,7 @@ public enum StagingUpsertOutcome
 
     /// <summary>Same version, status and payload; only the run that last saw it changed.</summary>
     Unchanged,
+
+    /// <summary>A newer version is staged already, so nothing was written.</summary>
+    Older,
 }

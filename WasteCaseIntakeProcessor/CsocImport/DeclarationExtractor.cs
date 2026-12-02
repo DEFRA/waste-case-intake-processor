@@ -131,7 +131,9 @@ public sealed class DeclarationExtractor(
             {
                 StagingUpsertOutcome.Inserted => counts with { Inserted = counts.Inserted + 1 },
                 StagingUpsertOutcome.Updated => counts with { Updated = counts.Updated + 1 },
-                _ => counts with { Unchanged = counts.Unchanged + 1 },
+                StagingUpsertOutcome.Unchanged => counts with { Unchanged = counts.Unchanged + 1 },
+                // Older: only a run that was taken over sees it.
+                _ => counts,
             };
         }
 
