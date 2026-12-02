@@ -278,6 +278,20 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task Finish_without_counts_keeps_the_progress_saved_so_far()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.RenewLease(run!.Id, Counts(), Token);
+
+        await store.Finish(run.Id, StagingRunStatus.Interrupted, extract: null, error: null, Token);
+
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Equal(Counts(), stored.Extract);
+    }
+
+    [Fact]
     public async Task Finish_when_the_run_is_no_longer_running_changes_nothing()
     {
         var store = CreateStore();

@@ -19,8 +19,8 @@ public interface IStagingRunStore
     Task<bool> RenewLease(string runId, ExtractCounts? progress, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records how a running run ended. False, and nothing changes, if the run is no longer running (its lease lapsed
-    /// and another start interrupted it).
+    /// Records how a running run ended; without counts, the progress saved so far stays. False, and nothing changes, if
+    /// the run is no longer running (its lease lapsed and another start interrupted it).
     /// </summary>
     Task<bool> Finish(
         string runId,
@@ -115,15 +115,12 @@ public sealed class StagingRunStore(
         if (status == StagingRunStatus.Running)
             throw new ArgumentOutOfRangeException(nameof(status), status, "A run can't finish as running.");
 
-        var result = await Collection.UpdateOneAsync(
-            Running(runId),
-            s_update
-                .Set(x => x.Status, status)
-                .Set(x => x.FinishedAt, Now())
-                .Set(x => x.Extract, extract)
-                .Set(x => x.Error, error),
-            cancellationToken: cancellationToken
-        );
+        var update = s_update.Set(x => x.Status, status).Set(x => x.FinishedAt, Now()).Set(x => x.Error, error);
+        // No counts: keep the progress saved so far.
+        if (extract is not null)
+            update = update.Set(x => x.Extract, extract);
+
+        var result = await Collection.UpdateOneAsync(Running(runId), update, cancellationToken: cancellationToken);
 
         return result.MatchedCount == 1;
     }
