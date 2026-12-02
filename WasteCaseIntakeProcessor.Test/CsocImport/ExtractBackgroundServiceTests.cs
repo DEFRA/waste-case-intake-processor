@@ -14,8 +14,8 @@ public class ExtractBackgroundServiceTests
     private static readonly ExtractCounts s_counts = new()
     {
         TotalAtStart = 250,
-        TotalAtEnd = 251,
-        Fetched = 249,
+        TotalAtEnd = 250,
+        Fetched = 250,
         Pages = 3,
         Inserted = 200,
         Updated = 40,
@@ -56,7 +56,7 @@ public class ExtractBackgroundServiceTests
         Assert.Contains("run-1", summary.Message, StringComparison.Ordinal);
         Assert.Contains("started by operator", summary.Message, StringComparison.Ordinal);
         Assert.Contains(
-            "total 250 at start, 251 at end, fetched 249 in 3 pages",
+            "total 250 at start, 250 at end, fetched 250 in 3 pages",
             summary.Message,
             StringComparison.Ordinal
         );
@@ -64,10 +64,18 @@ public class ExtractBackgroundServiceTests
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
-    [Fact]
-    public async Task Run_when_extract_stops_at_the_page_limit_records_success_with_the_flag_and_logs_a_warning()
+    [Theory]
+    [InlineData("page limit", 250, true, "kept returning full pages")]
+    [InlineData("total changed", 251, false, "total changed during the run")]
+    [InlineData("end total unknown", null, false, "total at the end could not be read")]
+    public async Task Run_when_the_read_may_have_missed_declarations_records_it_as_incomplete(
+        string _,
+        int? totalAtEnd,
+        bool stoppedAtPageLimit,
+        string reason
+    )
     {
-        var counts = s_counts with { StoppedAtPageLimit = true };
+        var counts = s_counts with { TotalAtEnd = totalAtEnd, StoppedAtPageLimit = stoppedAtPageLimit };
         ExtractReturns(counts);
         using var service = await StartService();
 
@@ -76,10 +84,11 @@ public class ExtractBackgroundServiceTests
         await Eventually.True(() => _log.Entries.Count == 1, "the summary log");
         await _store
             .Received(1)
-            .Finish("run-1", StagingRunStatus.Succeeded, counts, null, Arg.Any<CancellationToken>());
+            .Finish("run-1", StagingRunStatus.Incomplete, counts, null, Arg.Any<CancellationToken>());
         var summary = Assert.Single(_log.Entries);
         Assert.Equal(LogLevel.Warning, summary.Level);
-        Assert.Contains("page limit", summary.Message, StringComparison.Ordinal);
+        Assert.Contains("incomplete", summary.Message, StringComparison.Ordinal);
+        Assert.Contains(reason, summary.Message, StringComparison.Ordinal);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 

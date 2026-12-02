@@ -46,8 +46,16 @@ public sealed record StagingRun
 
 public enum StagingRunStatus
 {
+    /// <summary>In progress; holds the case type's lock while its lease is live.</summary>
     Running,
+
+    /// <summary>Finished and read every record.</summary>
     Succeeded,
+
+    /// <summary>Finished, but may have missed records; run it again.</summary>
+    Incomplete,
+
+    /// <summary>Stopped by an error; the run's error type and status code say which.</summary>
     Failed,
 
     /// <summary>Stopped before finishing: the service stopped, or its lease lapsed.</summary>

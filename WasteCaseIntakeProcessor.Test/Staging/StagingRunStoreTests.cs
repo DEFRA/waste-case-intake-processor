@@ -255,6 +255,18 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task Finish_when_incomplete_stores_the_status_and_frees_the_lock()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        await store.Finish(run!.Id, StagingRunStatus.Incomplete, Counts(), error: null, Token);
+
+        Assert.Equal("Incomplete", Assert.Single(await RawDocuments())["status"].AsString);
+        Assert.NotNull(await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token));
+    }
+
+    [Fact]
     public async Task Finish_when_interrupted_stores_the_status()
     {
         var store = CreateStore();

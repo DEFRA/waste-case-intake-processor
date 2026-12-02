@@ -18,7 +18,7 @@ public interface IDeclarationExtractor
 /// Reads every compliance declaration from Waste Obligations, a page at a time, with no sort and no filter, so
 /// Waste Obligations orders them by id and new ones land at the end; and stages each one, as received, under the
 /// CSoC case type. Renews the run's lease after reading each page, before staging it, and reads Waste Obligations'
-/// total again at the end (for the record only).
+/// total again at the end.
 /// </summary>
 public sealed class DeclarationExtractor(
     IWasteObligationsClient client,
@@ -78,8 +78,7 @@ public sealed class DeclarationExtractor(
         return counts;
     }
 
-    // For the record only: everything has been staged by now, so a failure here is logged and leaves the total out
-    // rather than failing the run.
+    // A failure is logged and leaves the total out: the run ends incomplete, not failed.
     private async Task<int?> TotalAtEnd(string runId, CancellationToken cancellationToken)
     {
         try

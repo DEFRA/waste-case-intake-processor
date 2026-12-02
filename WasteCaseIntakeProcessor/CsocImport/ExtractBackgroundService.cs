@@ -36,8 +36,10 @@ public sealed class ExtractBackgroundService(
                 .ServiceProvider.GetRequiredService<IDeclarationExtractor>()
                 .Extract(run.RunId, progress, stoppingToken);
 
-            if (await Record(scope, run, StagingRunStatus.Succeeded, counts, error: null))
-                LogFinished(run, counts, duration.ElapsedMilliseconds);
+            var incomplete = IncompleteReason(counts);
+            var status = incomplete is null ? StagingRunStatus.Succeeded : StagingRunStatus.Incomplete;
+            if (await Record(scope, run, status, counts, error: null))
+                LogFinished(run, counts, incomplete, duration.ElapsedMilliseconds);
         }
         catch (StagingRunLostException exception)
         {
@@ -118,15 +120,26 @@ public sealed class ExtractBackgroundService(
         }
     }
 
-    private void LogFinished(ExtractRun run, ExtractCounts counts, long durationMs)
+    // Why the run may have missed declarations, or null if it didn't.
+    private static string? IncompleteReason(ExtractCounts counts) =>
+        counts switch
+        {
+            { StoppedAtPageLimit: true } => "Waste Obligations kept returning full pages past its total",
+            { TotalAtEnd: null } => "Waste Obligations' total at the end could not be read",
+            _ when counts.TotalAtEnd != counts.TotalAtStart => "Waste Obligations' total changed during the run",
+            _ => null,
+        };
+
+    private void LogFinished(ExtractRun run, ExtractCounts counts, string? incomplete, long durationMs)
     {
-        if (counts.StoppedAtPageLimit)
+        if (incomplete is not null)
         {
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning(
-                    "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms; Waste Obligations kept returning full pages past its total",
+                    "CSoC extract run {RunId} started by {StartedBy} is incomplete ({Reason}): Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms",
                     run.RunId,
                     run.StartedBy,
+                    incomplete,
                     counts.TotalAtStart,
                     counts.TotalAtEnd,
                     counts.Fetched,
