@@ -6,6 +6,5 @@ variables:
     value: cip_admin
   - secret: true
     name: adminClientSecret
-    description: ""
   - name: CDP_API_KEY
     value: "{{process.env.CDP_API_KEY}}"
