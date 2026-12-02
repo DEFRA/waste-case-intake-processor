@@ -1,12 +1,13 @@
 using System.Diagnostics;
+using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Startup;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
 
 /// <summary>
-/// Runs the extract runs started from the admin endpoint, one at a time, after start-up is complete. Logs one
-/// summary per run. Errors are logged with the exception; the Waste Obligations client's errors carry the status
-/// code, never the response body.
+/// Runs the extract runs started from the admin endpoint on this instance, one at a time, after start-up is
+/// complete, and records each run's outcome in its run record. Logs one summary per run. Errors are logged with the
+/// exception; the Waste Obligations client's errors carry the status code, never the response body.
 /// </summary>
 public sealed class ExtractBackgroundService(
     ApplicationStartup startup,
@@ -15,6 +16,9 @@ public sealed class ExtractBackgroundService(
     ILogger<ExtractBackgroundService> logger
 ) : StartupBackgroundService(startup)
 {
+    // Recording an outcome while the service stops can't use the stopping token, which is already cancelled.
+    private static readonly TimeSpan s_recordTimeout = TimeSpan.FromSeconds(10);
+
     protected override async Task ExecuteAfterStartup(CancellationToken stoppingToken)
     {
         await foreach (var run in runs.ReadAll(stoppingToken))
@@ -24,34 +28,25 @@ public sealed class ExtractBackgroundService(
     private async Task Process(ExtractRun run, CancellationToken stoppingToken)
     {
         var duration = Stopwatch.StartNew();
+        var progress = new LatestCounts();
+        using var scope = scopeFactory.CreateScope();
         try
         {
-            using var scope = scopeFactory.CreateScope();
-            var result = await scope.ServiceProvider.GetRequiredService<IDeclarationExtractor>().Extract(stoppingToken);
+            var counts = await scope
+                .ServiceProvider.GetRequiredService<IDeclarationExtractor>()
+                .Extract(run.RunId, progress, stoppingToken);
 
-            if (result.StoppedAtPageLimit)
-            {
-                if (logger.IsEnabled(LogLevel.Warning))
-                    logger.LogWarning(
-                        "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {Total}, fetched {Fetched} in {Pages} pages, {DurationMs} ms; Waste Obligations kept returning full pages past its total",
-                        run.RunId,
-                        run.StartedBy,
-                        result.Total,
-                        result.Fetched,
-                        result.Pages,
-                        duration.ElapsedMilliseconds
-                    );
-            }
-            else if (logger.IsEnabled(LogLevel.Information))
-                logger.LogInformation(
-                    "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {Total}, fetched {Fetched} in {Pages} pages, {DurationMs} ms",
-                    run.RunId,
-                    run.StartedBy,
-                    result.Total,
-                    result.Fetched,
-                    result.Pages,
-                    duration.ElapsedMilliseconds
-                );
+            if (await Record(scope, run, StagingRunStatus.Succeeded, counts, error: null))
+                LogFinished(run, counts, duration.ElapsedMilliseconds);
+        }
+        catch (StagingRunLostException exception)
+        {
+            logger.LogWarning(
+                exception,
+                "CSoC extract run {RunId} stopped after {DurationMs} ms: its lease lapsed and another run has taken over",
+                run.RunId,
+                duration.ElapsedMilliseconds
+            );
         }
         catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
         {
@@ -61,9 +56,12 @@ public sealed class ExtractBackgroundService(
                 run.RunId,
                 duration.ElapsedMilliseconds
             );
+            await Record(scope, run, StagingRunStatus.Interrupted, progress.Latest, error: null);
         }
         catch (Exception exception)
         {
+            var statusCode = (exception as HttpRequestException)?.StatusCode is { } status ? (int)status : (int?)null;
+
             // The Waste Obligations client's errors carry the status code, never the response body.
             logger.LogError(
                 exception,
@@ -71,12 +69,97 @@ public sealed class ExtractBackgroundService(
                 run.RunId,
                 duration.ElapsedMilliseconds,
                 exception.GetType().Name,
-                (exception as HttpRequestException)?.StatusCode is { } status ? (int)status : null
+                statusCode
+            );
+            await Record(
+                scope,
+                run,
+                StagingRunStatus.Failed,
+                progress.Latest,
+                new StagingRunError { Type = exception.GetType().Name, StatusCode = statusCode }
             );
         }
-        finally
+    }
+
+    /// <summary>Records the outcome. True if it was recorded; a failure to record is logged, not thrown.</summary>
+    private async Task<bool> Record(
+        IServiceScope scope,
+        ExtractRun run,
+        StagingRunStatus status,
+        ExtractCounts? counts,
+        StagingRunError? error
+    )
+    {
+        try
         {
-            runs.Finished();
+            using var timeout = new CancellationTokenSource(s_recordTimeout);
+            var recorded = await scope
+                .ServiceProvider.GetRequiredService<IStagingRunStore>()
+                .Finish(run.RunId, status, counts, error, timeout.Token);
+            if (!recorded)
+                logger.LogWarning(
+                    "CSoC extract run {RunId} ended {Status}, but it is no longer running: its lease lapsed and another run has taken over",
+                    run.RunId,
+                    status
+                );
+
+            return recorded;
         }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "CSoC extract run {RunId} ended {Status}, but recording it failed: {ErrorType}",
+                run.RunId,
+                status,
+                exception.GetType().Name
+            );
+            return false;
+        }
+    }
+
+    private void LogFinished(ExtractRun run, ExtractCounts counts, long durationMs)
+    {
+        if (counts.StoppedAtPageLimit)
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+                logger.LogWarning(
+                    "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged, {SkippedNoStatus} skipped without a status; {DurationMs} ms; Waste Obligations kept returning full pages past its total",
+                    run.RunId,
+                    run.StartedBy,
+                    counts.TotalAtStart,
+                    counts.TotalAtEnd,
+                    counts.Fetched,
+                    counts.Pages,
+                    counts.Inserted,
+                    counts.Updated,
+                    counts.Unchanged,
+                    counts.SkippedNoStatus,
+                    durationMs
+                );
+        }
+        else if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation(
+                "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged, {SkippedNoStatus} skipped without a status; {DurationMs} ms",
+                run.RunId,
+                run.StartedBy,
+                counts.TotalAtStart,
+                counts.TotalAtEnd,
+                counts.Fetched,
+                counts.Pages,
+                counts.Inserted,
+                counts.Updated,
+                counts.Unchanged,
+                counts.SkippedNoStatus,
+                durationMs
+            );
+    }
+
+    // Keeps the counts the extractor last reported, synchronously (Progress<T> would post them to the thread pool).
+    private sealed class LatestCounts : IProgress<ExtractCounts>
+    {
+        public ExtractCounts? Latest { get; private set; }
+
+        public void Report(ExtractCounts value) => Latest = value;
     }
 }
