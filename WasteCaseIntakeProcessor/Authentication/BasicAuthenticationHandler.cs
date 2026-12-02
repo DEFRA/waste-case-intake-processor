@@ -71,7 +71,6 @@ public sealed class BasicAuthenticationHandler(
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }
 
-    // Same comparison as waste-obligations-notifications' BasicAuthenticationHandler.SecretMatches.
     private static bool SecretMatches(string? expected, string supplied)
     {
         if (expected is null)
