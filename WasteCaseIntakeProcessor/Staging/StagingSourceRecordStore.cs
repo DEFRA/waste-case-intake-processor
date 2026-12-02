@@ -8,7 +8,7 @@ public interface IStagingSourceRecordStore
 {
     /// <summary>
     /// Stages a record read by a run: inserts it if new, replaces it in place if its source version, status or payload
-    /// changed (unless a newer version is staged), and otherwise only records the run that saw it.
+    /// changed, leaves it alone if a newer version is staged, and otherwise only records the run that saw it.
     /// </summary>
     Task<StagingUpsertOutcome> Upsert(StagedSourceRecordWrite record, CancellationToken cancellationToken);
 }

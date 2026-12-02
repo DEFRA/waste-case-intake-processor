@@ -45,7 +45,10 @@ public sealed class StagingRunStore(
 {
     public const string CollectionName = "stagingRuns";
 
-    /// <summary>How long a run holds the lock without renewing it. A run renews it after each page it reads.</summary>
+    /// <summary>
+    /// How long a run holds the lock without renewing it. A run renews it every <see cref="HeartbeatInterval"/> and after
+    /// each page it reads.
+    /// </summary>
     public static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(5);
 
     /// <summary>How often a running run renews its lease, whatever it is doing.</summary>
