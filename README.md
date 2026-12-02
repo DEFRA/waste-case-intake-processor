@@ -1,10 +1,10 @@
 # waste-case-intake-processor
 
 This deployable is the **CSoC Case Intake Processor (CIP)**. It listens for Waste Obligations compliance declaration
-analytics events and (in later work) creates cases in Case Management. Other case types will use separate processors.
+analytics events and creates cases in Case Management for submitted declarations. Other case types will use separate processors.
 
-> **Status:** queue plumbing, an SQS consumer for `submission.created` events and a Waste Obligations read client are
-> implemented. Case Management `POST /cases` is not implemented yet ([AMCR-667](https://eaflood.atlassian.net/browse/AMCR-667)).
+> **Status:** queue consumer for `submission.created` events reads the declaration from Waste Obligations and calls Case
+> Management `POST /cases` with a `completionEvent` (no `callbackUrl`). See [AMCR-699](https://eaflood.atlassian.net/browse/AMCR-699).
 
 - [How it works](#how-it-works)
 - [Local development](#local-development)
@@ -21,30 +21,29 @@ The example below shows a submission that creates a new case.
 
 ```mermaid
 sequenceDiagram
-    participant DS as Domain System API
-    participant SNS as Domain Events Topic (SNS)
-    participant SQS as Case Intake Queue (SQS)
+    participant WO as Waste Obligations
+    participant SNS as Analytics topic (SNS)
+    participant SQS as Case intake queue (SQS)
     participant CIP as Case Intake Processor
-    participant CM as CM Backend
+    participant CM as Case Management
 
-    DS->>SNS: Domain event published
+    WO->>SNS: submission.created analytics event
     SNS->>SQS: Fan-out to subscriber
     SQS->>CIP: Event delivered
-    CIP->>CM: GET /cases?sourceSystemId={id}
-    CM-->>CIP: 404 No existing case
-    CIP->>DS: GET /submissions/{id}
-    DS-->>CIP: Full submission payload
-    CIP->>CM: POST /cases { sourceSystemId, caseType,<br/>nation, callbackUrl, displayData, createdAt }
-    CM->>CM: Load CaseModuleConfig · set stateId=SUBMITTED<br/>set isTerminal=false · write audit entry
-    CM-->>CIP: 201 { caseId }
+    CIP->>WO: GET organisations/{orgId}/compliance-declarations/{id}
+    WO-->>CIP: Compliance declaration
+    CIP->>CM: POST /cases completionEvent, displayData, nation, orgId
+    CM->>CM: Initial state SUBMITTED (idempotent on sourceSystemId)
+    CM-->>CIP: 201 caseId or 200 replay
 ```
 
-1. A domain system publishes an event when a submission is made or changes. The event reaches CIP through the case
-   intake queue.
-2. CIP asks Case Management whether there is already an open case for the submission.
-3. CIP fetches the submission data from the domain system.
-4. If there is no open case, CIP creates one in Case Management; otherwise it updates the existing case. Domain systems
-   never call Case Management directly.
+1. Waste Obligations publishes `submission.created` analytics events when a compliance declaration is created.
+2. CIP consumes matching events from its queue, reads the declaration from Waste Obligations, and only processes
+   declarations in `Submitted` status.
+3. CIP maps the declaration to a Case Management intake request and calls `POST /cases` with `x-cdp-client-id`
+   and `x-cdp-auth-key` (see [Case Management caller API keys](https://github.com/DEFRA/waste-regulator-case-management/blob/main/docs/cdp-deployment.md#caller-api-keys)).
+   Case Management deduplicates on `sourceSystemId`.
+4. Domain systems never call Case Management directly.
 
 Because the queue sits in between, a domain system doesn't need Case Management to be available when it publishes an
 event.
@@ -64,8 +63,11 @@ event.
 - `floci-init` — creates SNS topic `waste_obligations_analytics_events` and SQS queue
   `waste_case_intake_csoc_analytics_events_queue` with a fan-out subscription (`RawMessageDelivery=true`)
 - Redis
+- WireMock as a stand-in for Waste Obligations and Case Management, with default stubs in [`compose/wiremock/mappings`](compose/wiremock/mappings). It serves HTTPS on `8443` (used by the intake container so credentials are never sent in clear to a non-loopback host) and HTTP on `8087` (for host-based runs and the integration test over loopback). The intake container trusts the self-signed `wiremock` certificate ([`compose/wiremock/certs`](compose/wiremock/certs)) via `TRUSTSTORE_WIREMOCK` and `LoadCustomTrustStoreFromEnvironment`.
 - MongoDB
 - This service (intake consumer enabled)
+
+Copy [`.env.example`](.env.example) to `.env` and set `WASTE_OBLIGATIONS_CLIENT_SECRET` (any non-empty value is fine for local WireMock).
 
 ```bash
 docker compose up --build -d
@@ -78,19 +80,26 @@ docker compose up --build -d
 | `IntakeEventConsumer__QueueUrl` | SQS queue URL for CSoC intake (local example: `http://localhost:4566/000000000000/waste_case_intake_csoc_analytics_events_queue`) |
 | `IntakeEventConsumer__ProcessingEnabled` | `true` to poll the queue; `false` in production templates until CDP wiring is complete |
 | `IntakeEventConsumer__HandledEventTypes__0` | Defaults to `submission.created`; additional types can be added |
+| `CaseManagement__BaseUrl` | Case Management API base URL. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so `x-cdp-auth-key` is never sent in clear. |
+| `CaseManagement__ClientId` | `x-cdp-client-id` for intake (default `case-intake-processor`, must match CM `Auth__CaseIntakeClientId`) |
+| `CaseManagement__AuthKey` or `AUTH_SHARED_SECRET__CASE_INTAKE` | API key for `x-cdp-auth-key` (same value as on Case Management). Required in CDP; optional locally when WireMock does not check the header. |
+| `CaseManagement__Retry__*`, `CaseManagement__AttemptTimeout__Timeout`, `CaseManagement__TotalRequestTimeout__Timeout` | Optional. Same defaults as Waste Obligations (3 retries on transient failures; POST is not retried). |
 | `AWS_ENDPOINT_URL` / `AWS:ServiceURL` | Local only (`compose` env or `appsettings.Development.json`). **Do not** set in production — the SQS client uses IAM/task role when no custom endpoint is configured. |
+
+CDP app-config and secrets for deployed environments: [docs/cdp-app-config.md](docs/cdp-app-config.md).
 
 Waste Obligations publishes declaration analytics to SNS topic `waste_obligations_analytics_events`; this service uses its
 own queue subscribed to that topic (same pattern as `waste-obligations-notifications`).
 
 ### Waste Obligations configuration
 
-The Waste Obligations client reads compliance declarations with `GET /compliance-declarations`, using Basic
-credentials for a client with the `read` scope.
+The Waste Obligations client reads compliance declarations with organisation-scoped
+`GET organisations/{organisationId}/compliance-declarations/{declarationId}`, using Basic credentials for a client with
+the `read` scope. Search (`GET /compliance-declarations`) is also available for other use cases.
 
 | Setting | Purpose |
 | --- | --- |
-| `WasteObligations__BaseAddress` | Waste Obligations API base address. HTTPS, or HTTP to the local machine. |
+| `WasteObligations__BaseAddress` | Waste Obligations API base address. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so Basic credentials are never sent in clear. In compose, WireMock is reached over HTTPS (`https://wiremock:8443/`). |
 | `WasteObligations__ClientId` | This service's client id on the Waste Obligations access list. It must match the id there exactly, including case. |
 | `WasteObligations__ClientSecret` | That client's secret. Provide it as a CDP secret. |
 | `WasteObligations__XApiKey` | Optional, local only. A CDP developer API key, sent as `x-api-key`, for running this service locally against Waste Obligations on a CDP environment through its ephemeral-protected gateway (for dev, `https://ephemeral-protected.api.dev.cdp-int.defra.cloud/waste-obligations/`), as the regulators frontend's `WASTE_OBLIGATIONS_X_API_KEY` does. Leave it unset in deployed environments. |
@@ -103,7 +112,11 @@ accepts `Developer` / `developer-pwd`.
 
 ### Running
 
+For local runs against WireMock, set Waste Obligations Basic credentials via user secrets (values must match your stubs):
+
 ```bash
+dotnet user-secrets set "WasteObligations:ClientId" "wiremock-reader" --project WasteCaseIntakeProcessor
+dotnet user-secrets set "WasteObligations:ClientSecret" "<your-local-value>" --project WasteCaseIntakeProcessor
 dotnet run --project WasteCaseIntakeProcessor --launch-profile WasteCaseIntakeProcessor
 ```
 
@@ -123,7 +136,27 @@ after its import is signed off is not built yet.
 dotnet test
 ```
 
-Tests run the full `WebApplication` in memory using `WebApplicationFactory`.
+Unit tests in `WasteCaseIntakeProcessor.Test` exercise the intake pipeline with mocks and run `WebApplicationFactory`
+for the health endpoint. CI runs this command only; integration tests skip automatically when Docker services are not
+available (no floci/WireMock/Mongo on the agent). Broader scenario coverage lives in unit tests; run integration tests
+locally when changing the end-to-end path.
+
+### Integration tests (local)
+
+`WasteCaseIntakeProcessor.IntegrationTests` runs one end-to-end scenario: enqueue a `submission.created` message on floci
+SQS, process it in a test `WebApplicationFactory` against WireMock, assert Case Management receives a
+`completionEvent` payload, and confirm the queue is drained (message deleted).
+
+Prerequisites: same as [Docker Compose](#docker-compose) (floci, WireMock, MongoDB). The test host must be the **only**
+SQS consumer — stop the compose intake service if it is running on port `8085`.
+
+```bash
+docker compose up -d floci wiremock mongodb
+docker compose run --rm floci-init
+docker compose stop waste-case-intake-processor
+
+dotnet test WasteCaseIntakeProcessor.IntegrationTests
+```
 
 The build treats warnings as errors and runs the [SonarAnalyzer](https://www.nuget.org/packages/SonarAnalyzer.CSharp)
 rules (see [Directory.Build.props](Directory.Build.props)), so analyzer findings fail the build.

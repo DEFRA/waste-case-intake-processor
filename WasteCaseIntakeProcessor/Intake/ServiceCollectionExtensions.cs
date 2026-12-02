@@ -24,7 +24,7 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         services.AddSingleton<IntakeEventFilter>();
-        services.AddSingleton<IIntakeProcessor, LoggingIntakeProcessor>();
+        services.AddSingleton<IIntakeProcessor, CsocIntakeProcessor>();
         services.AddAmazonSqsClient(configuration);
         services.AddHostedService<IntakeEventConsumer>();
 
