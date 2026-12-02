@@ -1,6 +1,6 @@
 using System.Globalization;
 using WasteCaseIntakeProcessor.Intake;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Test.Intake;
 

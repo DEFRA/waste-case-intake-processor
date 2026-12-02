@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
 

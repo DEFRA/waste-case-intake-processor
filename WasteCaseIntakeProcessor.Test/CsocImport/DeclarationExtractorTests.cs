@@ -1,6 +1,6 @@
 using NSubstitute;
 using WasteCaseIntakeProcessor.CsocImport;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
 

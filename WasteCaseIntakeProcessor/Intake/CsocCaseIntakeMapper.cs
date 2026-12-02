@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Intake;
 

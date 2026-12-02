@@ -1,4 +1,4 @@
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 /// <summary>
 /// Reads the whole response body inside the resilience pipeline, so each attempt's timeout and the retry cover the

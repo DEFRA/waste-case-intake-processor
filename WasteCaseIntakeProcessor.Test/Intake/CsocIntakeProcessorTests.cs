@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Test.Intake;
 

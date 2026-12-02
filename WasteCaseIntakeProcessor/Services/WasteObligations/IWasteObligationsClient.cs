@@ -1,4 +1,4 @@
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 public interface IWasteObligationsClient
 {

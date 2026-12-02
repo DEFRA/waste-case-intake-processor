@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
 
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Config;
 
 /// <summary>
 /// Waste Obligations connection settings. Retry and timeouts can be overridden under the same section

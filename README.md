@@ -159,6 +159,10 @@ The template includes MongoDB. Locally it is started by Docker Compose (`docker 
 environments the credentials are provided as environment variables, and you can use the CDP Terminal to inspect the
 database.
 
+The `stagingSourceRecords` collection holds records read from source systems for an import (for CSoC, Waste
+Obligations declarations), one per case type and source id. It holds personal data; deleting a case type's records
+after its import is signed off is not built yet.
+
 ## Testing
 
 ```bash

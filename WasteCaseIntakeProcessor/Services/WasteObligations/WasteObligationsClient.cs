@@ -5,8 +5,9 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using WasteCaseIntakeProcessor.Config;
 
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObligationsOptions> options)
     : IWasteObligationsClient

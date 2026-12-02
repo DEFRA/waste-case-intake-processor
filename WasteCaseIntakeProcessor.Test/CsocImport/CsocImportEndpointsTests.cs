@@ -9,9 +9,9 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Test.Authentication;
-using WasteCaseIntakeProcessor.Test.WasteObligations;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Test.Services;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
 
