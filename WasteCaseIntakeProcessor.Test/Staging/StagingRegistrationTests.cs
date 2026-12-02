@@ -8,7 +8,7 @@ namespace WasteCaseIntakeProcessor.Test.Staging;
 public class StagingRegistrationTests
 {
     [Fact]
-    public async Task Application_registers_the_store_and_starts_without_reaching_mongo()
+    public async Task Application_registers_the_stores_and_starts_without_reaching_mongo()
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -23,10 +23,9 @@ public class StagingRegistrationTests
         var health = await http.GetAsync("/health", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
-        Assert.True(
-            factory
-                .Services.GetRequiredService<IServiceProviderIsService>()
-                .IsService(typeof(IStagingSourceRecordStore))
-        );
+        var services = factory.Services.GetRequiredService<IServiceProviderIsService>();
+        Assert.True(services.IsService(typeof(IStagingSourceRecordStore)));
+        Assert.True(services.IsService(typeof(IStagingRunStore)));
+        Assert.Same(TimeProvider.System, factory.Services.GetRequiredService<TimeProvider>());
     }
 }

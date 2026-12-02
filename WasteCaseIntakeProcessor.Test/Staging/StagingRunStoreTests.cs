@@ -1,0 +1,310 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using WasteCaseIntakeProcessor.Staging;
+using WasteCaseIntakeProcessor.Test.TestSupport;
+
+namespace WasteCaseIntakeProcessor.Test.Staging;
+
+public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture<MongoIntegrationFixture>
+{
+    private const string CaseType = "CSoC";
+    private const string StartedBy = "cip-admin";
+
+    private static readonly DateTimeOffset s_start = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+
+    private readonly TestMongoDbClientFactory _factory = new(
+        mongo.ConnectionString,
+        MongoIntegrationFixture.NewDatabaseName()
+    );
+    private readonly ManualTimeProvider _clock = new(s_start);
+
+    [Fact]
+    public async Task TryStart_when_no_run_is_running_creates_a_running_record_with_every_field()
+    {
+        var store = CreateStore();
+
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        Assert.NotNull(run);
+        Assert.Matches("^[0-9a-f]{32}$", run.Id);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(run.Id, document["_id"].AsString);
+        Assert.Equal(CaseType, document["caseType"].AsString);
+        Assert.Equal("extract", document["kind"].AsString);
+        Assert.Equal("Running", document["status"].AsString);
+        Assert.Equal(StartedBy, document["startedBy"].AsString);
+        Assert.Equal(s_start.UtcDateTime, document["startedAt"].ToUniversalTime());
+        Assert.Equal(
+            (s_start + StagingRunStore.LeaseDuration).UtcDateTime,
+            document["leaseExpiresAt"].ToUniversalTime()
+        );
+        Assert.Equal(BsonNull.Value, document.GetValue("finishedAt", BsonNull.Value));
+    }
+
+    [Fact]
+    public async Task TryStart_when_a_run_is_running_with_a_live_lease_returns_null()
+    {
+        var store = CreateStore();
+        var first = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration - TimeSpan.FromSeconds(1));
+
+        var second = await store.TryStart(CaseType, StagingRunKind.Extract, "other-client", Token);
+
+        Assert.Null(second);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(first!.Id, document["_id"].AsString);
+        Assert.Equal("Running", document["status"].AsString);
+    }
+
+    [Fact]
+    public async Task TryStart_when_started_concurrently_lets_exactly_one_run_start()
+    {
+        var store = CreateStore();
+
+        var runs = await Task.WhenAll(
+            Enumerable
+                .Range(0, 10)
+                .Select(_ => Task.Run(() => store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token), Token))
+        );
+
+        Assert.Single(runs, run => run is not null);
+        Assert.Single(await RawDocuments());
+    }
+
+    [Fact]
+    public async Task TryStart_when_two_instances_start_at_once_lets_exactly_one_run_start()
+    {
+        // Two stores on one database stand in for two CIP instances.
+        var first = CreateStore();
+        var second = CreateStore();
+
+        var runs = await Task.WhenAll(
+            Task.Run(() => first.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token), Token),
+            Task.Run(() => second.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token), Token)
+        );
+
+        Assert.Single(runs, run => run is not null);
+    }
+
+    [Fact]
+    public async Task TryStart_when_another_case_type_is_running_starts()
+    {
+        var store = CreateStore();
+        await store.TryStart("OtherCaseType", StagingRunKind.Extract, StartedBy, Token);
+
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        Assert.NotNull(run);
+        Assert.Equal(2, (await RawDocuments()).Count);
+    }
+
+    [Fact]
+    public async Task TryStart_when_the_running_run_has_an_expired_lease_interrupts_it_and_starts()
+    {
+        var store = CreateStore();
+        var abandoned = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        Assert.NotNull(run);
+        var old = await store.Get(abandoned!.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, old!.Status);
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, old.FinishedAt);
+        Assert.Equal(StagingRunStatus.Running, (await store.Get(run.Id, Token))!.Status);
+    }
+
+    [Fact]
+    public async Task TryStart_when_the_previous_run_finished_starts()
+    {
+        var store = CreateStore();
+        var previous = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.Finish(previous!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        Assert.NotNull(run);
+    }
+
+    [Fact]
+    public async Task RenewLease_when_running_moves_the_lease_on()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(TimeSpan.FromMinutes(4));
+
+        var renewed = await store.RenewLease(run!.Id, Token);
+
+        Assert.True(renewed);
+        Assert.Equal(
+            (_clock.GetUtcNow() + StagingRunStore.LeaseDuration).UtcDateTime,
+            (await store.Get(run.Id, Token))!.LeaseExpiresAt
+        );
+
+        // The renewed lease keeps the lock past the first lease's expiry.
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Null(await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token));
+    }
+
+    [Fact]
+    public async Task RenewLease_when_the_run_was_interrupted_returns_false()
+    {
+        var store = CreateStore();
+        var abandoned = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        Assert.False(await store.RenewLease(abandoned!.Id, Token));
+    }
+
+    [Fact]
+    public async Task Finish_when_succeeded_stores_the_counts_and_end_time()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(TimeSpan.FromSeconds(30));
+
+        var finished = await store.Finish(run!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+
+        Assert.True(finished);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Succeeded", document["status"].AsString);
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, document["finishedAt"].ToUniversalTime());
+        Assert.Equal(
+            new BsonDocument
+            {
+                { "totalAtStart", 241 },
+                { "totalAtEnd", 242 },
+                { "fetched", 241 },
+                { "pages", 3 },
+                { "inserted", 200 },
+                { "updated", 30 },
+                { "unchanged", 10 },
+                { "skippedNoStatus", 1 },
+                { "stoppedAtPageLimit", false },
+            },
+            document["extract"].AsBsonDocument
+        );
+        Assert.Equal(BsonNull.Value, document.GetValue("error", BsonNull.Value));
+    }
+
+    [Fact]
+    public async Task Finish_when_failed_stores_the_error_and_the_counts_so_far()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        await store.Finish(
+            run!.Id,
+            StagingRunStatus.Failed,
+            Counts() with
+            {
+                TotalAtEnd = null,
+            },
+            new StagingRunError { Type = "HttpRequestException", StatusCode = 503 },
+            Token
+        );
+
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Failed, stored!.Status);
+        Assert.Equal("HttpRequestException", stored.Error!.Type);
+        Assert.Equal(503, stored.Error.StatusCode);
+        Assert.Null(stored.Extract!.TotalAtEnd);
+        Assert.Equal(241, stored.Extract.Fetched);
+    }
+
+    [Fact]
+    public async Task Finish_when_interrupted_stores_the_status()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        await store.Finish(run!.Id, StagingRunStatus.Interrupted, Counts(), error: null, Token);
+
+        Assert.Equal(StagingRunStatus.Interrupted, (await store.Get(run.Id, Token))!.Status);
+    }
+
+    [Fact]
+    public async Task Finish_when_the_run_is_no_longer_running_changes_nothing()
+    {
+        var store = CreateStore();
+        var abandoned = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var finished = await store.Finish(abandoned!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+
+        Assert.False(finished);
+        var stored = await store.Get(abandoned.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Null(stored.Extract);
+    }
+
+    [Fact]
+    public async Task Finish_with_running_status_throws()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            store.Finish(run!.Id, StagingRunStatus.Running, Counts(), error: null, Token)
+        );
+    }
+
+    [Fact]
+    public async Task Get_returns_the_run()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var stored = await store.Get(run!.Id, Token);
+
+        Assert.Equal(run, stored);
+    }
+
+    [Fact]
+    public async Task Get_when_the_run_is_unknown_returns_null()
+    {
+        Assert.Null(await CreateStore().Get("unknown", Token));
+    }
+
+    [Fact]
+    public async Task Creating_the_store_creates_the_lock_index()
+    {
+        CreateStore();
+
+        var indexes = await (
+            await _factory.GetCollection<BsonDocument>(StagingRunStore.CollectionName).Indexes.ListAsync(Token)
+        ).ToListAsync(Token);
+
+        var running = Assert.Single(indexes, index => index["name"] == "caseType_running");
+        Assert.True(running["unique"].AsBoolean);
+        Assert.Equal(new BsonDocument("caseType", 1), running["key"].AsBsonDocument);
+        Assert.Equal(new BsonDocument("status", "Running"), running["partialFilterExpression"].AsBsonDocument);
+    }
+
+    private StagingRunStore CreateStore() => new(_factory, _clock, NullLoggerFactory.Instance);
+
+    private Task<List<BsonDocument>> RawDocuments() =>
+        _factory
+            .GetCollection<BsonDocument>(StagingRunStore.CollectionName)
+            .Find(FilterDefinition<BsonDocument>.Empty)
+            .ToListAsync(Token);
+
+    private static ExtractCounts Counts() =>
+        new()
+        {
+            TotalAtStart = 241,
+            TotalAtEnd = 242,
+            Fetched = 241,
+            Pages = 3,
+            Inserted = 200,
+            Updated = 30,
+            Unchanged = 10,
+            SkippedNoStatus = 1,
+            StoppedAtPageLimit = false,
+        };
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+}
