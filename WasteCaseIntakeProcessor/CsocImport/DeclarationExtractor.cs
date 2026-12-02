@@ -17,8 +17,8 @@ public interface IDeclarationExtractor
 /// <summary>
 /// Reads every compliance declaration from Waste Obligations, a page at a time, with no sort and no filter, so
 /// Waste Obligations orders them by id and new ones land at the end; and stages each one, as received, under the
-/// CSoC case type. Renews the run's lease after each page, and reads Waste Obligations' total again at the end (for
-/// the record only).
+/// CSoC case type. Renews the run's lease after reading each page, before staging it, and reads Waste Obligations'
+/// total again at the end (for the record only).
 /// </summary>
 public sealed class DeclarationExtractor(
     IWasteObligationsClient client,
@@ -61,13 +61,14 @@ public sealed class DeclarationExtractor(
                 pageLimit = (int)Math.Ceiling(page.Total / (double)PageSize) + PageLimitMargin;
             }
 
+            // Before staging: a run that another start has taken over must not write what it just read.
+            if (!await runs.RenewLease(runId, cancellationToken))
+                throw new StagingRunLostException(runId);
+
             counts = await Stage(runId, page, counts, cancellationToken);
             read = page.ComplianceDeclarations.Count;
             counts = counts with { Fetched = counts.Fetched + read, Pages = counts.Pages + 1 };
             progress?.Report(counts);
-
-            if (!await runs.RenewLease(runId, cancellationToken))
-                throw new StagingRunLostException(runId);
         } while (read == PageSize);
 
         counts = counts with { TotalAtEnd = await TotalAtEnd(runId, cancellationToken) };

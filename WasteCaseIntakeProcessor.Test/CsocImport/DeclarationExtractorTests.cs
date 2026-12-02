@@ -289,6 +289,19 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
+    public async Task Extract_when_the_lease_was_lost_stages_nothing_from_the_page_it_just_read()
+    {
+        // A run that another start has taken over must not write the page it read: the other run may already have
+        // staged newer versions of those records.
+        Respond(Declarations.Page(3, total: 3));
+        _runs.RenewLease(RunId, Arg.Any<CancellationToken>()).Returns(false);
+
+        await Assert.ThrowsAsync<StagingRunLostException>(Extract);
+
+        await _staging.DidNotReceiveWithAnyArgs().Upsert(default!, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task Extract_when_staging_fails_stops_with_the_error()
     {
         Respond(Declarations.Page(3, total: 3));
