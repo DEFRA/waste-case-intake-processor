@@ -45,7 +45,9 @@ docs:
     | --- | --- |
     | `adminClientId` | An admin client on the service's access list (`local-admin` locally, the client set up in CDP for `dev`) |
     | `adminClientSecret` | That client's secret |
-    | `CDP_API_KEY` | `dev` only: a [CDP developer API key](https://portal.cdp-int.defra.cloud/documentation/how-to/developer-api-key.md) |
+    | `CDP_API_KEY` | `dev` only: a [CDP developer API key](https://portal.cdp-int.defra.cloud/documentation/how-to/developer-api-key.md), read from `bruno/.env` (see below) |
+
+    For `dev`, put the developer API key in a `.env` file in this folder (`bruno/.env`, ignored by git), as `CDP_API_KEY=<key>`. The key lasts 24 hours; update that line when it expires.
 
     Locally, start the service with an admin client that has both roles, for example:
 

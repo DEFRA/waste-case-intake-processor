@@ -7,6 +7,5 @@ variables:
   - secret: true
     name: adminClientSecret
     description: ""
-  - secret: true
-    name: CDP_API_KEY
-    description: ""
+  - name: CDP_API_KEY
+    value: "{{process.env.CDP_API_KEY}}"
