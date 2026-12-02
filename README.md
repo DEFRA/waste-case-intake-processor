@@ -132,11 +132,12 @@ just can't authenticate.
 | Route | Role | What it does |
 | --- | --- | --- |
 | `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter), stages each one as received in `stagingSourceRecords`, reads Waste Obligations' total again at the end (for the record only: if that read fails, the run still succeeds without it), and records its counts in the run. If Waste Obligations keeps returning full pages more than 10 pages past its total, the run stops and says so. A declaration without a status is staged without one. `409` if a CSoC run is already in progress on any instance; `503` if the Waste Obligations settings aren't set or the staging database can't be reached. |
-| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (Waste Obligations' total at start and at end, fetched, pages, inserted, updated, unchanged) and, if it failed, the error type and status code. `404` for an unknown id. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (Waste Obligations' total at start and at end, fetched, pages, inserted, updated, unchanged, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
 
 Runs are recorded in the `stagingRuns` collection, which is also the lock: only one run per case type can be running,
-on any instance. A running run renews a 5-minute lease after each page; if its instance stops mid-run, the next start
-marks it `Interrupted` once the lease has lapsed. Run records hold no personal data.
+on any instance. A running run renews a 5-minute lease after each page. If the service stops normally mid-run, it
+records the run as `Interrupted` itself; if its instance crashes, the next start marks the run `Interrupted` once the
+lease has lapsed. Run records hold no personal data.
 
 ### Calling the API with Bruno
 
