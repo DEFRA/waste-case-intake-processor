@@ -20,7 +20,6 @@ public class ExtractBackgroundServiceTests
         Inserted = 200,
         Updated = 40,
         Unchanged = 8,
-        SkippedNoStatus = 1,
     };
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
@@ -61,7 +60,7 @@ public class ExtractBackgroundServiceTests
             summary.Message,
             StringComparison.Ordinal
         );
-        Assert.Contains("200 inserted, 40 updated, 8 unchanged, 1 skipped", summary.Message, StringComparison.Ordinal);
+        Assert.Contains("staged 200 inserted, 40 updated, 8 unchanged;", summary.Message, StringComparison.Ordinal);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 

@@ -181,7 +181,6 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
                 { "inserted", 200 },
                 { "updated", 30 },
                 { "unchanged", 10 },
-                { "skippedNoStatus", 1 },
                 { "stoppedAtPageLimit", false },
             },
             document["extract"].AsBsonDocument
@@ -302,7 +301,6 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
             Inserted = 200,
             Updated = 30,
             Unchanged = 10,
-            SkippedNoStatus = 1,
             StoppedAtPageLimit = false,
         };
 

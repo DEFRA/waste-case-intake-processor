@@ -76,9 +76,6 @@ public sealed record ExtractCounts
 
     public int Unchanged { get; init; }
 
-    /// <summary>Records read without a status, so not staged.</summary>
-    public int SkippedNoStatus { get; init; }
-
     /// <summary>The source kept returning full pages well past its total, so the read stopped.</summary>
     public bool StoppedAtPageLimit { get; init; }
 }

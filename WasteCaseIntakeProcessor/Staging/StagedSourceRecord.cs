@@ -18,7 +18,8 @@ public sealed record StagedSourceRecord
 
     public required int SourceVersion { get; init; }
 
-    public required string SourceStatus { get; init; }
+    /// <summary>The source's status; null if the source sent none, so the record is still staged.</summary>
+    public string? SourceStatus { get; init; }
 
     /// <summary>The record as the source system returned it.</summary>
     public required BsonDocument Payload { get; init; }
@@ -31,7 +32,7 @@ public sealed record StagedSourceRecordWrite(
     string CaseType,
     string SourceSystemId,
     int SourceVersion,
-    string SourceStatus,
+    string? SourceStatus,
     BsonDocument Payload,
     string RunId
 );

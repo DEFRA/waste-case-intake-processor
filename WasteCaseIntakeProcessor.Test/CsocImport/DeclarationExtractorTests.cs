@@ -84,7 +84,7 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
-    public async Task Extract_when_a_declaration_has_no_status_skips_it_counts_it_and_logs_its_id()
+    public async Task Extract_when_a_declaration_has_no_status_stages_it_without_one()
     {
         Respond(
             Declarations.Of(
@@ -97,13 +97,12 @@ public class DeclarationExtractorTests
 
         var counts = await Extract();
 
-        Assert.Equal("bbb", Assert.Single(StagedWrites()).SourceSystemId);
-        Assert.Equal(1, counts.SkippedNoStatus);
-        Assert.Equal(2, counts.Fetched);
-        var warning = Assert.Single(_log.Entries);
-        Assert.Equal(LogLevel.Warning, warning.Level);
-        Assert.Contains("aaa", warning.Message, StringComparison.Ordinal);
-        Assert.Contains(RunId, warning.Message, StringComparison.Ordinal);
+        var writes = StagedWrites();
+        Assert.Equal(["aaa", "bbb"], writes.Select(write => write.SourceSystemId));
+        Assert.Null(writes[0].SourceStatus);
+        Assert.Equal(BsonDocument.Parse("""{ "id": "aaa", "version": 1 }"""), writes[0].Payload);
+        Assert.Equal((2, 2), (counts.Fetched, counts.Inserted));
+        Assert.Empty(_log.Entries);
     }
 
     [Fact]

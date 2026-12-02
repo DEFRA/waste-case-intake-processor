@@ -114,19 +114,6 @@ public sealed class DeclarationExtractor(
         for (var i = 0; i < page.ComplianceDeclarations.Count; i++)
         {
             var declaration = page.ComplianceDeclarations[i];
-            if (declaration.Status is null)
-            {
-                // Waste Obligations always sets a status; staged records need one until missing statuses can be
-                // staged for validate to mark invalid.
-                logger.LogWarning(
-                    "CSoC extract run {RunId} skipped declaration {DeclarationId}: it has no status",
-                    runId,
-                    declaration.Id
-                );
-                counts = counts with { SkippedNoStatus = counts.SkippedNoStatus + 1 };
-                continue;
-            }
-
             var outcome = await staging.Upsert(
                 new StagedSourceRecordWrite(
                     CsocCaseIntakeMapper.CaseType,

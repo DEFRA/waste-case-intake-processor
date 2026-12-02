@@ -161,6 +161,34 @@ public class StagingSourceRecordStoreTests(MongoIntegrationFixture mongo) : ICla
     private async Task<List<BsonDocument>> RawDocuments() =>
         await Collection().Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(Token);
 
+    [Fact]
+    public async Task Upsert_when_status_is_missing_stores_it_as_null_and_compares_it()
+    {
+        var store = CreateStore();
+        var noStatus = Record(version: 1, status: "Submitted", runId: "run-1") with { SourceStatus = null };
+
+        var inserted = await store.Upsert(noStatus, Token);
+        var unchanged = await store.Upsert(noStatus with { RunId = "run-2" }, Token);
+        var updated = await store.Upsert(noStatus with { SourceStatus = "Submitted", RunId = "run-3" }, Token);
+
+        Assert.Equal(
+            [StagingUpsertOutcome.Inserted, StagingUpsertOutcome.Unchanged, StagingUpsertOutcome.Updated],
+            [inserted, unchanged, updated]
+        );
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Submitted", document["sourceStatus"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_status_is_missing_stores_null_in_the_document()
+    {
+        var store = CreateStore();
+
+        await store.Upsert(Record(version: 1, status: "Submitted", runId: "run-1") with { SourceStatus = null }, Token);
+
+        Assert.Equal(BsonNull.Value, Assert.Single(await RawDocuments())["sourceStatus"]);
+    }
+
     private static StagedSourceRecordWrite Record(int version, string status, string runId) =>
         new(CaseType, SourceId, version, status, Payload(status), runId);
 

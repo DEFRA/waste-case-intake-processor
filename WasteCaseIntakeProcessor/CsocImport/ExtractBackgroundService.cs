@@ -124,7 +124,7 @@ public sealed class ExtractBackgroundService(
         {
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning(
-                    "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged, {SkippedNoStatus} skipped without a status; {DurationMs} ms; Waste Obligations kept returning full pages past its total",
+                    "CSoC extract run {RunId} started by {StartedBy} stopped at the page limit: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms; Waste Obligations kept returning full pages past its total",
                     run.RunId,
                     run.StartedBy,
                     counts.TotalAtStart,
@@ -134,13 +134,12 @@ public sealed class ExtractBackgroundService(
                     counts.Inserted,
                     counts.Updated,
                     counts.Unchanged,
-                    counts.SkippedNoStatus,
                     durationMs
                 );
         }
         else if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation(
-                "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged, {SkippedNoStatus} skipped without a status; {DurationMs} ms",
+                "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms",
                 run.RunId,
                 run.StartedBy,
                 counts.TotalAtStart,
@@ -150,7 +149,6 @@ public sealed class ExtractBackgroundService(
                 counts.Inserted,
                 counts.Updated,
                 counts.Unchanged,
-                counts.SkippedNoStatus,
                 durationMs
             );
     }
