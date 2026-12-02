@@ -53,6 +53,8 @@ services:
       - 'PKCS12'
       - '--keystore-password'
       - 'wiremock'
+      - '--key-manager-password'
+      - 'wiremock'
     ports:
       - '8087:8080'
       - '8443:8443'
