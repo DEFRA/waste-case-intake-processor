@@ -1,4 +1,4 @@
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 /// <summary>
 /// One page of the Waste Obligations compliance declaration search. Filters left null are not sent.

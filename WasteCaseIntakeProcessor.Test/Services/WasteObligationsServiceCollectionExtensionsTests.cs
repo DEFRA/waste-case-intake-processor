@@ -5,11 +5,11 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Polly.Timeout;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
-namespace WasteCaseIntakeProcessor.Test.WasteObligations;
+namespace WasteCaseIntakeProcessor.Test.Services;
 
-public class ServiceCollectionExtensionsTests
+public class WasteObligationsServiceCollectionExtensionsTests
 {
     private const string EmptyPage = """
         { "complianceDeclarations": [], "total": 0, "page": 1, "pageSize": 100 }

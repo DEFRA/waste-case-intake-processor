@@ -2,8 +2,9 @@ using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Polly;
+using WasteCaseIntakeProcessor.Config;
 
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 public static class ServiceCollectionExtensions
 {

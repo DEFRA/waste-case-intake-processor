@@ -9,13 +9,13 @@ using WasteCaseIntakeProcessor.CsocImport;
 using WasteCaseIntakeProcessor.Endpoints;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Startup;
 using WasteCaseIntakeProcessor.Utils;
 using WasteCaseIntakeProcessor.Utils.Http;
 using WasteCaseIntakeProcessor.Utils.Logging;
 using WasteCaseIntakeProcessor.Utils.Mongo;
-using WasteCaseIntakeProcessor.WasteObligations;
 
 var app = BuildApp(args);
 await app.RunAsync();

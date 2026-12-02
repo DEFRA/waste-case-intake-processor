@@ -2,9 +2,10 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
-using WasteCaseIntakeProcessor.WasteObligations;
+using WasteCaseIntakeProcessor.Config;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
 
-namespace WasteCaseIntakeProcessor.Test.WasteObligations;
+namespace WasteCaseIntakeProcessor.Test.Services;
 
 public class WasteObligationsClientTests
 {

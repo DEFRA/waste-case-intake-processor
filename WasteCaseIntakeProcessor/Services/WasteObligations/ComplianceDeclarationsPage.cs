@@ -1,4 +1,4 @@
-namespace WasteCaseIntakeProcessor.WasteObligations;
+namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 // Only what is needed to store a row is required: the page itself, and each declaration's id and version.
 // Every other field may be missing or null, so one incomplete declaration is recorded as invalid by the import

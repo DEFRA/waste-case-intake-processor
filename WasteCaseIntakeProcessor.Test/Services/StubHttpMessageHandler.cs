@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 
-namespace WasteCaseIntakeProcessor.Test.WasteObligations;
+namespace WasteCaseIntakeProcessor.Test.Services;
 
 public sealed class StubHttpMessageHandler : HttpMessageHandler
 {
