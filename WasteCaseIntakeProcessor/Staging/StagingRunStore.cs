@@ -30,6 +30,7 @@ public interface IStagingRunStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>The run, or null if there is none with that id.</summary>
     Task<StagingRun?> Get(string runId, CancellationToken cancellationToken);
 }
 

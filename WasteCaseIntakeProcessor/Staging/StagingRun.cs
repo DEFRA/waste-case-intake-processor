@@ -44,21 +44,22 @@ public sealed record StagingRun
     public StagingRunError? Error { get; init; }
 }
 
+/// <summary>Where a staging run is.</summary>
 public enum StagingRunStatus
 {
-    /// <summary>In progress; holds the case type's lock while its lease is live.</summary>
+    /// <summary>In progress; holds the case type's lock.</summary>
     Running,
 
-    /// <summary>Finished and read every record.</summary>
+    /// <summary>Finished; read every record.</summary>
     Succeeded,
 
-    /// <summary>Finished, but may have missed records; run it again.</summary>
+    /// <summary>Finished, but may have missed records.</summary>
     Incomplete,
 
-    /// <summary>Stopped by an error; the run's error type and status code say which.</summary>
+    /// <summary>Stopped by an error.</summary>
     Failed,
 
-    /// <summary>Stopped before finishing: the service stopped, or its lease lapsed.</summary>
+    /// <summary>Stopped early: the service stopped or the lease lapsed.</summary>
     Interrupted,
 }
 

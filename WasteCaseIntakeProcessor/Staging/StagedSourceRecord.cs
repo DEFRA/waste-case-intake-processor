@@ -37,17 +37,18 @@ public sealed record StagedSourceRecordWrite(
     string RunId
 );
 
+/// <summary>What staging did with a record.</summary>
 public enum StagingUpsertOutcome
 {
-    /// <summary>A record not staged before.</summary>
+    /// <summary>New; staged for the first time.</summary>
     Inserted,
 
-    /// <summary>The source version, status or payload changed, so the record was replaced.</summary>
+    /// <summary>Version, status or payload changed; replaced.</summary>
     Updated,
 
-    /// <summary>Same version, status and payload; only the run that last saw it changed.</summary>
+    /// <summary>No change; only the last run is updated.</summary>
     Unchanged,
 
-    /// <summary>A newer version is staged already, so nothing was written.</summary>
+    /// <summary>A newer version is staged; nothing written.</summary>
     Older,
 }
