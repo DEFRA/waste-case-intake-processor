@@ -35,6 +35,26 @@ public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObli
             ?? throw new JsonException("Compliance declarations response is missing.");
     }
 
+    public async Task<ComplianceDeclaration?> ReadDeclarationAsync(
+        Guid organisationId,
+        string declarationId,
+        CancellationToken cancellationToken
+    )
+    {
+        var path = $"organisations/{organisationId:D}/compliance-declarations/{declarationId}";
+        using var request = CreateRequest(path);
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadFromJsonAsync<ComplianceDeclaration>(s_jsonOptions, cancellationToken)
+            ?? throw new JsonException("Compliance declaration response is missing.");
+    }
+
     private static string SearchPath(ComplianceDeclarationSearch search)
     {
         var query = new StringBuilder("compliance-declarations?page=")

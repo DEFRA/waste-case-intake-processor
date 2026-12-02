@@ -198,6 +198,28 @@ public class IntakeEventConsumerTests
     }
 
     [Fact]
+    public async Task ProcessMessage_when_retryable_processing_exception_leaves_message()
+    {
+        // Systemic failures (e.g. case-management-unauthorised / not-configured) must be retried, not deleted.
+        var message = new Message { Body = MatchedBody, ReceiptHandle = "rh-retryable" };
+        var (sqsClient, cts) = SqsWithOneMessage(message);
+        var processor = Substitute.For<IIntakeProcessor>();
+        processor
+            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
+            .Returns(
+                Task.FromException(new IntakeEventProcessingException("case-management-unauthorised", retryable: true))
+            );
+
+        var consumer = BuildConsumer(sqsClient, processor: processor);
+        await consumer.StartAsync(cts.Token);
+        await consumer.ExecuteTask!;
+
+        await sqsClient
+            .DidNotReceive()
+            .DeleteMessageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ProcessMessage_when_retryable_error_leaves_message()
     {
         var message = new Message { Body = MatchedBody, ReceiptHandle = "rh-4" };

@@ -6,4 +6,10 @@ public interface IWasteObligationsClient
         ComplianceDeclarationSearch search,
         CancellationToken cancellationToken
     );
+
+    Task<ComplianceDeclaration?> ReadDeclarationAsync(
+        Guid organisationId,
+        string declarationId,
+        CancellationToken cancellationToken
+    );
 }
