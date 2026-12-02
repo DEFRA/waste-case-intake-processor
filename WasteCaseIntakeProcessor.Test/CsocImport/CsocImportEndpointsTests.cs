@@ -41,7 +41,15 @@ public class CsocImportEndpointsTests
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<RunStarted>(TestContext.Current.CancellationToken);
         Assert.False(string.IsNullOrWhiteSpace(body?.RunId));
-        Assert.Equal($"/admin/csoc-import/runs/{body.RunId}", response.Headers.Location?.OriginalString);
+        // Relative to the request URL, so it keeps any gateway path prefix in front of /admin.
+        Assert.Equal($"runs/{body.RunId}", response.Headers.Location?.OriginalString);
+        Assert.Equal(
+            new Uri($"https://gateway.test/waste-case-intake-processor/admin/csoc-import/runs/{body.RunId}"),
+            new Uri(
+                new Uri("https://gateway.test/waste-case-intake-processor/admin/csoc-import/extract"),
+                response.Headers.Location!
+            )
+        );
         await Eventually.True(() => handler.Requests.Count == 1, "the background run to read Waste Obligations");
         Assert.Equal(
             new Uri("https://waste-obligations.test/compliance-declarations?page=1&pageSize=100"),

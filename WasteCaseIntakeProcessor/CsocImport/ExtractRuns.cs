@@ -25,8 +25,14 @@ public sealed class ExtractRuns
         }
 
         run = new ExtractRun(Guid.NewGuid().ToString("N"), startedBy);
-        _queue.Writer.TryWrite(run);
-        return true;
+        if (_queue.Writer.TryWrite(run))
+            return true;
+
+        // Can't happen with an unbounded channel that is never completed; frees the slot rather than leaving this
+        // instance locked if that ever changes.
+        Finished();
+        run = null;
+        return false;
     }
 
     public IAsyncEnumerable<ExtractRun> ReadAll(CancellationToken cancellationToken) =>

@@ -46,6 +46,8 @@ public static class CsocImportEndpoints
                 detail: "An extract run is already in progress on this instance."
             );
 
-        return Results.Accepted($"/admin/csoc-import/runs/{run.RunId}", new { runId = run.RunId });
+        // A relative reference (no leading '/'): it resolves against the request URL, so it keeps any gateway path
+        // prefix in front of /admin. CIP can't build an absolute URL, as it only knows its own internal address.
+        return Results.Accepted($"runs/{run.RunId}", new { runId = run.RunId });
     }
 }
