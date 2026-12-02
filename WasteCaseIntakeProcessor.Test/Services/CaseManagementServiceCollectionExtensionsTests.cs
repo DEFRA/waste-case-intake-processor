@@ -15,7 +15,7 @@ public class CaseManagementServiceCollectionExtensionsTests
             .AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["CaseManagement:BaseUrl"] = "http://case-management/",
+                    ["CaseManagement:BaseUrl"] = "https://case-management/",
                     ["CaseManagement:ClientId"] = CaseManagementOptions.DefaultClientId,
                 }
             )
@@ -29,7 +29,7 @@ public class CaseManagementServiceCollectionExtensionsTests
         var options = provider.GetRequiredService<IOptions<CaseManagementOptions>>().Value;
         var client = provider.GetRequiredService<ICaseManagementClient>();
 
-        Assert.Equal("http://case-management/", options.BaseUrl);
+        Assert.Equal("https://case-management/", options.BaseUrl);
         Assert.Equal(CaseManagementOptions.DefaultClientId, options.ClientId);
         Assert.IsType<CaseManagementClient>(client);
     }

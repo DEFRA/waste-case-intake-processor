@@ -63,7 +63,7 @@ event.
 - `floci-init` — creates SNS topic `waste_obligations_analytics_events` and SQS queue
   `waste_case_intake_csoc_analytics_events_queue` with a fan-out subscription (`RawMessageDelivery=true`)
 - Redis
-- WireMock (port `8087`) as a stand-in for Waste Obligations and Case Management, with default stubs in [`compose/wiremock/mappings`](compose/wiremock/mappings)
+- WireMock as a stand-in for Waste Obligations and Case Management, with default stubs in [`compose/wiremock/mappings`](compose/wiremock/mappings). It serves HTTPS on `8443` (used by the intake container so credentials are never sent in clear to a non-loopback host) and HTTP on `8087` (for host-based runs and the integration test over loopback). The intake container trusts the self-signed `wiremock` certificate ([`compose/wiremock/certs`](compose/wiremock/certs)) via `TRUSTSTORE_WIREMOCK` and `LoadCustomTrustStoreFromEnvironment`.
 - MongoDB
 - This service (intake consumer enabled)
 
@@ -80,7 +80,7 @@ docker compose up --build -d
 | `IntakeEventConsumer__QueueUrl` | SQS queue URL for CSoC intake (local example: `http://localhost:4566/000000000000/waste_case_intake_csoc_analytics_events_queue`) |
 | `IntakeEventConsumer__ProcessingEnabled` | `true` to poll the queue; `false` in production templates until CDP wiring is complete |
 | `IntakeEventConsumer__HandledEventTypes__0` | Defaults to `submission.created`; additional types can be added |
-| `CaseManagement__BaseUrl` | Case Management API base URL |
+| `CaseManagement__BaseUrl` | Case Management API base URL. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so `x-cdp-auth-key` is never sent in clear. |
 | `CaseManagement__ClientId` | `x-cdp-client-id` for intake (default `case-intake-processor`, must match CM `Auth__CaseIntakeClientId`) |
 | `CaseManagement__AuthKey` or `AUTH_SHARED_SECRET__CASE_INTAKE` | API key for `x-cdp-auth-key` (same value as on Case Management). Required in CDP; optional locally when WireMock does not check the header. |
 | `CaseManagement__Retry__*`, `CaseManagement__AttemptTimeout__Timeout`, `CaseManagement__TotalRequestTimeout__Timeout` | Optional. Same defaults as Waste Obligations (3 retries on transient failures; POST is not retried). |
@@ -99,8 +99,7 @@ the `read` scope. Search (`GET /compliance-declarations`) is also available for 
 
 | Setting | Purpose |
 | --- | --- |
-| `WasteObligations__BaseAddress` | Waste Obligations API base address. HTTPS, or HTTP to the local machine. |
-| `WasteObligations__AllowInsecureDockerHttp` | Compose only (`true`): allow HTTP to Docker service hostnames such as `wiremock`. **Do not** set in CDP. |
+| `WasteObligations__BaseAddress` | Waste Obligations API base address. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so Basic credentials are never sent in clear. In compose, WireMock is reached over HTTPS (`https://wiremock:8443/`). |
 | `WasteObligations__ClientId` | This service's client id on the Waste Obligations access list. It must match the id there exactly, including case. |
 | `WasteObligations__ClientSecret` | That client's secret. Provide it as a CDP secret. |
 | `WasteObligations__XApiKey` | Optional, local only. A CDP developer API key, sent as `x-api-key`, for running this service locally against Waste Obligations on a CDP environment through its ephemeral-protected gateway (for dev, `https://ephemeral-protected.api.dev.cdp-int.defra.cloud/waste-obligations/`), as the regulators frontend's `WASTE_OBLIGATIONS_X_API_KEY` does. Leave it unset in deployed environments. |

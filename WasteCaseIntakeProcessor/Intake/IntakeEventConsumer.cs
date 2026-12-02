@@ -124,13 +124,15 @@ public sealed class IntakeEventConsumer(
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
+            var reason = (exception as IntakeEventProcessingException)?.Reason ?? exception.GetType().Name;
             if (IntakeFailureReason.IsNonRetryable(exception))
             {
                 logger.LogError(
-                    "Intake event {EventId} for entity {EntityId} acknowledged as non-retryable ({ExceptionType})",
+                    "Intake event {EventId} for entity {EntityId} acknowledged as non-retryable ({ExceptionType}: {Reason})",
                     eventId,
                     entityId,
-                    exception.GetType().Name
+                    exception.GetType().Name,
+                    reason
                 );
                 await TryDeleteMessage(message, eventId, entityId, stoppingToken);
                 return;
@@ -138,7 +140,8 @@ public sealed class IntakeEventConsumer(
 
             logger.LogWarning(
                 exception,
-                "Intake event processing failed for event {EventId}, entity {EntityId}; message left on queue for retry",
+                "Intake event processing failed ({Reason}) for event {EventId}, entity {EntityId}; message left on queue for retry",
+                reason,
                 eventId,
                 entityId
             );

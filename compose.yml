@@ -41,11 +41,24 @@ services:
 
   wiremock:
     image: wiremock/wiremock:3.13.2-3
-    command: ['--global-response-templating']
+    # HTTPS (8443) is used by the intake container so Basic/auth-key credentials are never sent in clear to a
+    # non-loopback host. HTTP (8080) stays for host-based local runs and the integration test over loopback.
+    command:
+      - '--global-response-templating'
+      - '--https-port'
+      - '8443'
+      - '--https-keystore'
+      - '/home/wiremock/certs/wiremock.p12'
+      - '--keystore-type'
+      - 'PKCS12'
+      - '--keystore-password'
+      - 'wiremock'
     ports:
       - '8087:8080'
+      - '8443:8443'
     volumes:
       - ./compose/wiremock/mappings:/home/wiremock/mappings:ro
+      - ./compose/wiremock/certs:/home/wiremock/certs:ro
     networks:
       - cdp-tenant
 
@@ -73,6 +86,8 @@ services:
         condition: service_started
     env_file:
       - 'compose/aws.env'
+      # TRUSTSTORE_WIREMOCK: the self-signed cert for the wiremock HTTPS endpoint, trusted via LoadCustomTrustStoreFromEnvironment.
+      - 'compose/wiremock/certs/truststore.env'
     environment:
       ASPNETCORE_URLS: http://+:8085
       ASPNETCORE_ENVIRONMENT: Development
@@ -83,11 +98,10 @@ services:
       IntakeEventConsumer__QueueUrl: http://floci:4566/000000000000/waste_case_intake_csoc_analytics_events_queue
       IntakeEventConsumer__WaitTimeSeconds: '1'
       IntakeEventConsumer__PollIntervalSeconds: '1'
-      WasteObligations__BaseAddress: http://wiremock:8080/
-      WasteObligations__AllowInsecureDockerHttp: 'true'
+      WasteObligations__BaseAddress: https://wiremock:8443/
       WasteObligations__ClientId: ${WASTE_OBLIGATIONS_CLIENT_ID:-wiremock-reader}
       WasteObligations__ClientSecret: ${WASTE_OBLIGATIONS_CLIENT_SECRET:-local-dev-secret}
-      CaseManagement__BaseUrl: http://wiremock:8080/
+      CaseManagement__BaseUrl: https://wiremock:8443/
       CaseManagement__ClientId: case-intake-processor
       CaseManagement__AuthKey: local-case-management-intake-key
     networks:

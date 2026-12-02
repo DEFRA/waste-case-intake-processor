@@ -22,7 +22,7 @@ public class CaseManagementClientTests
             """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}""",
             new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
         );
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
@@ -43,7 +43,7 @@ public class CaseManagementClientTests
             HttpStatusCode.Created,
             """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
         );
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
@@ -57,7 +57,7 @@ public class CaseManagementClientTests
     public async Task CreateCaseAsync_when_bad_request_throws_non_retryable()
     {
         var handler = new StubHandler(HttpStatusCode.BadRequest, """{"title":"Bad Request"}""");
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
@@ -66,15 +66,16 @@ public class CaseManagementClientTests
         );
 
         Assert.Equal("case-management-rejected", exception.Reason);
+        Assert.False(exception.Retryable);
     }
 
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]
-    public async Task CreateCaseAsync_when_unauthorised_throws_non_retryable(HttpStatusCode status)
+    public async Task CreateCaseAsync_when_unauthorised_throws_retryable(HttpStatusCode status)
     {
         var handler = new StubHandler(status, string.Empty);
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
 
         using var payload = JsonDocument.Parse("{}");
@@ -83,10 +84,11 @@ public class CaseManagementClientTests
         );
 
         Assert.Equal("case-management-unauthorised", exception.Reason);
+        Assert.True(exception.Retryable);
     }
 
     [Fact]
-    public async Task CreateCaseAsync_when_base_url_not_configured_throws_non_retryable()
+    public async Task CreateCaseAsync_when_base_url_not_configured_throws_retryable()
     {
         var client = new HttpClient(
             new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S"}""")
@@ -107,6 +109,7 @@ public class CaseManagementClientTests
         );
 
         Assert.Equal("case-management-not-configured", exception.Reason);
+        Assert.True(exception.Retryable);
     }
 
     [Fact]
@@ -116,10 +119,10 @@ public class CaseManagementClientTests
             HttpStatusCode.Created,
             """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
         );
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://case-management/") };
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(
             client,
-            Options.Create(new CaseManagementOptions { BaseUrl = "http://case-management/", ClientId = ClientId })
+            Options.Create(new CaseManagementOptions { BaseUrl = "https://case-management/", ClientId = ClientId })
         );
 
         using var payload = JsonDocument.Parse("{}");
@@ -131,7 +134,7 @@ public class CaseManagementClientTests
     private static CaseManagementOptions OptionsWithAuth() =>
         new()
         {
-            BaseUrl = "http://case-management/",
+            BaseUrl = "https://case-management/",
             ClientId = ClientId,
             AuthKey = AuthKey,
         };

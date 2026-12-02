@@ -44,19 +44,10 @@ public sealed class WasteObligationsOptions : HttpStandardResilienceOptions
     public bool HasXApiKey => XApiKey is not null && Configured(XApiKey);
 
     /// <summary>
-    /// Compose-only escape hatch: allow HTTP to non-loopback hosts (e.g. <c>http://wiremock:8080/</c>).
-    /// Do not enable outside local Docker stacks.
-    /// </summary>
-    public bool AllowInsecureDockerHttp { get; init; }
-
-    /// <summary>
     /// True when the base address is HTTPS (or HTTP to the local machine) and Basic credentials are set.
     /// </summary>
     public bool HasReadAccess =>
-        SecureAddress(BaseAddress, AllowInsecureDockerHttp)
-        && Configured(ClientId)
-        && Configured(ClientSecret)
-        && !ClientId.Contains(':');
+        SecureAddress(BaseAddress) && Configured(ClientId) && Configured(ClientSecret) && !ClientId.Contains(':');
 
     /// <summary>The base address with a trailing slash, so relative paths keep its last segment.</summary>
     public Uri BaseUri
@@ -71,7 +62,7 @@ public sealed class WasteObligationsOptions : HttpStandardResilienceOptions
         }
     }
 
-    private static bool SecureAddress(string value, bool allowInsecureDockerHttp)
+    private static bool SecureAddress(string value)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
@@ -79,10 +70,7 @@ public sealed class WasteObligationsOptions : HttpStandardResilienceOptions
         if (uri.Scheme == Uri.UriSchemeHttps)
             return true;
 
-        if (uri.Scheme != Uri.UriSchemeHttp)
-            return false;
-
-        return uri.IsLoopback || allowInsecureDockerHttp;
+        return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
     }
 
     private static bool Configured(string value) =>

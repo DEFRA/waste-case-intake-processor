@@ -15,7 +15,7 @@ public static class ServiceCollectionExtensions
         IConfiguration configuration
     )
     {
-        services.AddSingleton<IConfigureOptions<CaseManagementOptions>, CaseManagementOptionsSetup>();
+        services.AddSingleton<IPostConfigureOptions<CaseManagementOptions>, CaseManagementOptionsSetup>();
 
         // Not validated at startup: the service still starts where Case Management is not configured yet;
         // the client refuses to send until BaseUrl is set (see CaseManagementClient).

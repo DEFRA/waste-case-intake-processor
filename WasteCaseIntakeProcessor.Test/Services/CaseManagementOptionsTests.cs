@@ -6,8 +6,12 @@ public class CaseManagementOptionsTests
 {
     [Theory]
     [InlineData("set-automatically-when-deployed", false)]
-    [InlineData("http://case-management/", true)]
     [InlineData("https://case-management.test/", true)]
+    [InlineData("http://localhost:8087/", true)]
+    [InlineData("http://127.0.0.1:8087/", true)]
+    [InlineData("http://case-management/", false)]
+    [InlineData("http://10.0.0.5/", false)]
+    [InlineData("https://user:pass@case-management.test/", false)]
     public void HasCreateAccess_when_base_url_returns_expected(string baseUrl, bool expectedHasAccess)
     {
         var options = new CaseManagementOptions { BaseUrl = baseUrl };

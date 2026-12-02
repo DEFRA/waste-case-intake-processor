@@ -7,7 +7,7 @@ public static class IntakeFailureReason
     public static bool IsNonRetryable(Exception exception) =>
         exception switch
         {
-            IntakeEventProcessingException => true,
+            IntakeEventProcessingException processing => !processing.Retryable,
             JsonException => true,
             _ => false,
         };

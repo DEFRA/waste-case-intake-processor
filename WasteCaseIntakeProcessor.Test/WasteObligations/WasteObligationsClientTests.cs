@@ -399,12 +399,11 @@ public class WasteObligationsClientTests
     }
 
     [Fact]
-    public void HasReadAccess_when_wiremock_http_with_docker_flag_returns_true()
+    public void HasReadAccess_when_https_returns_true()
     {
         var options = new WasteObligationsOptions
         {
-            BaseAddress = "http://wiremock:8080/",
-            AllowInsecureDockerHttp = true,
+            BaseAddress = "https://waste-obligations.test/",
             ClientId = "wiremock-reader",
             ClientSecret = s_clientSecret,
         };
@@ -413,7 +412,7 @@ public class WasteObligationsClientTests
     }
 
     [Fact]
-    public void HasReadAccess_when_wiremock_http_without_docker_flag_returns_false()
+    public void HasReadAccess_when_non_loopback_http_returns_false()
     {
         var options = new WasteObligationsOptions
         {

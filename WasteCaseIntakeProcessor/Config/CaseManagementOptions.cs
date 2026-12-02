@@ -35,13 +35,21 @@ public sealed class CaseManagementOptions : HttpStandardResilienceOptions
     public bool HasAuthKey => Configured(AuthKey);
 
     /// <summary>
-    /// True when <see cref="BaseUrl"/> is an absolute HTTP(S) URL and not a deploy placeholder.
+    /// True when <see cref="BaseUrl"/> is HTTPS (or HTTP to the local machine) and not a deploy placeholder.
+    /// Plain HTTP to a non-loopback host is refused so the <c>x-cdp-auth-key</c> secret is never sent in clear.
     /// </summary>
-    public bool HasCreateAccess =>
-        Configured(BaseUrl)
-        && Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
-        && string.IsNullOrEmpty(uri.UserInfo);
+    public bool HasCreateAccess => Configured(BaseUrl) && SecureAddress(BaseUrl);
+
+    private static bool SecureAddress(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+
+        if (uri.Scheme == Uri.UriSchemeHttps)
+            return true;
+
+        return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+    }
 
     /// <summary>Base URL with a trailing slash for relative <c>POST cases</c> paths.</summary>
     public Uri CreateUri

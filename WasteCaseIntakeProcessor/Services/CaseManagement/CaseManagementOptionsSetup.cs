@@ -4,11 +4,14 @@ using WasteCaseIntakeProcessor.Config;
 
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
-public sealed class CaseManagementOptionsSetup(IConfiguration configuration) : IConfigureOptions<CaseManagementOptions>
+// Post-configure (not configure) so it runs after Bind: otherwise Bind would overwrite the fallback with whatever
+// CaseManagement:AuthKey holds (including an empty value or the deploy placeholder).
+public sealed class CaseManagementOptionsSetup(IConfiguration configuration)
+    : IPostConfigureOptions<CaseManagementOptions>
 {
-    public void Configure(CaseManagementOptions options)
+    public void PostConfigure(string? name, CaseManagementOptions options)
     {
-        if (options.HasAuthKey)
+        if (CaseManagementOptions.Configured(options.AuthKey))
         {
             return;
         }

@@ -24,15 +24,16 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
         CancellationToken cancellationToken
     )
     {
+        var settings = options.Value;
+        if (!settings.HasCreateAccess)
+        {
+            throw new IntakeEventProcessingException("case-management-not-configured", retryable: true);
+        }
+
         using var message = new HttpRequestMessage(HttpMethod.Post, "cases")
         {
             Content = JsonContent.Create(request, options: s_jsonOptions),
         };
-        var settings = options.Value;
-        if (!settings.HasCreateAccess)
-        {
-            throw new IntakeEventProcessingException("case-management-not-configured");
-        }
 
         message.Headers.TryAddWithoutValidation(ClientIdHeader, settings.ClientId);
         if (settings.HasAuthKey)
@@ -43,7 +44,7 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
         using var response = await client.SendAsync(message, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            throw new IntakeEventProcessingException("case-management-unauthorised");
+            throw new IntakeEventProcessingException("case-management-unauthorised", retryable: true);
         }
 
         if (response.StatusCode == HttpStatusCode.BadRequest)
