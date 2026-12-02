@@ -1,0 +1,12 @@
+name: dev
+variables:
+  - name: baseUrl
+    value: https://ephemeral-protected.api.dev.cdp-int.defra.cloud/waste-case-intake-processor
+  - name: adminClientId
+    value: cip_admin
+  - secret: true
+    name: adminClientSecret
+    description: ""
+  - secret: true
+    name: CDP_API_KEY
+    description: ""

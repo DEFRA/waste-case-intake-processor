@@ -1,0 +1,76 @@
+opencollection: 1.0.0
+
+info:
+  name: waste-case-intake-processor
+config:
+  proxy:
+    inherit: true
+    config:
+      protocol: http
+      hostname: ""
+      port: ""
+      auth:
+        username: ""
+        password: ""
+      bypassProxy: ""
+
+request:
+  auth:
+    type: apikey
+    key: x-api-key
+    value: "{{CDP_API_KEY}}"
+    placement: header
+  scripts:
+    - type: before-request
+      code: |-
+        const CryptoJS = require("crypto-js");
+
+        // The admin routes check Basic credentials against the service's own access list.
+        if (req.getUrl().includes("/admin/")) {
+          const credentials = `${bru.getEnvVar("adminClientId")}:${bru.getEnvVar("adminClientSecret")}`;
+          req.setHeader("Authorization", `Basic ${CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(credentials))}`);
+        }
+
+docs:
+  content: |-
+    # waste-case-intake-processor
+
+    Calls the service's health check and admin endpoints, in the `local` or `dev` environment.
+
+    ## Set up
+
+    Set `adminClientSecret` in the environment you use. Bruno keeps secret values on your machine, not in the repository.
+
+    | Variable | Value |
+    | --- | --- |
+    | `adminClientId` | An admin client on the service's access list (`local-admin` locally, the client set up in CDP for `dev`) |
+    | `adminClientSecret` | That client's secret |
+    | `CDP_API_KEY` | `dev` only: a [CDP developer API key](https://portal.cdp-int.defra.cloud/documentation/how-to/developer-api-key.md) |
+
+    Locally, start the service with an admin client that has both roles, for example:
+
+    ```bash
+    Acl__Clients__local-admin__Type=ApiKey \
+    Acl__Clients__local-admin__Secret=<your local secret> \
+    Acl__Clients__local-admin__Scopes__0=admin:run \
+    Acl__Clients__local-admin__Scopes__1=admin:read \
+    dotnet run --project WasteCaseIntakeProcessor --launch-profile WasteCaseIntakeProcessor
+    ```
+
+    `Start extract` also needs the `WasteObligations__*` settings (see the README).
+
+    ## How requests are authenticated
+
+    Every request inherits the collection's API key auth, which sends `CDP_API_KEY` in the `x-api-key` header for the CDP gateway. The `local` environment doesn't set it; the service ignores that header.
+
+    For routes under `/admin/`, the collection's pre-request script adds `Authorization: Basic` with `adminClientId` and `adminClientSecret`. `Start extract` needs the `admin:run` role and `Get run` needs `admin:read`.
+
+    ## Running the collection
+
+    Run the requests in order. `Start extract` starts a run and saves its id as `runId`, which `Get run` uses. The run's result is in the service's log: "CSoC extract run … finished: Waste Obligations total …, fetched …". `Get run` answers `501` until runs are stored.
+  type: text/markdown
+bundled: false
+extensions:
+  bruno:
+    presets:
+      defaultEnvironment: local

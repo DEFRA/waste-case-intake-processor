@@ -1,0 +1,17 @@
+info:
+  name: Start extract
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: "{{baseUrl}}/admin/csoc-import/extract"
+  auth: inherit
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("runId", res.getBody().runId);
+        }
+settings:
+  encodeUrl: true

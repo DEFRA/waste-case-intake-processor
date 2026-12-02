@@ -5,6 +5,7 @@ analytics events and creates cases in Case Management for submitted declarations
 
 > **Status:** queue consumer for `submission.created` events reads the declaration from Waste Obligations and calls Case
 > Management `POST /cases` with a `completionEvent` (no `callbackUrl`). See [AMCR-699](https://eaflood.atlassian.net/browse/AMCR-699).
+> Admin access and the CSoC import's extract run (read and count only) are also implemented.
 
 - [How it works](#how-it-works)
 - [Local development](#local-development)
@@ -109,6 +110,38 @@ Waste Obligations must list the client: `Acl__Clients__<clientId>__Type=ApiKey`,
 and `Acl__Clients__<clientId>__Scopes__0=read` in its own secrets. The service starts without these settings; the
 client refuses to send until they are set. Locally, a Waste Obligations instance started with its development settings
 accepts `Developer` / `developer-pwd`.
+
+### Admin access
+
+Routes under `/admin` need Basic credentials for a client on this service's own access list. A call without valid
+credentials gets `401`, and a client without the route's role gets `403`; an authorised call gets `503` until the
+service has finished starting. `/health` stays anonymous.
+
+| Setting | Purpose |
+| --- | --- |
+| `Acl__Clients__<clientId>__Type` | `ApiKey`. |
+| `Acl__Clients__<clientId>__Secret` | The client's secret. Provide it as a CDP secret. Generate it with `openssl rand -hex 32`. |
+| `Acl__Clients__<clientId>__Scopes__0` (`__1`, …) | `admin:run` to start runs, `admin:read` to read them. A client that needs both lists both. |
+
+The client id must match exactly, including case. With no clients, every admin call is refused: that is how admin
+access is switched off. The list isn't checked at start-up, so a malformed entry doesn't stop the service; that client
+just can't authenticate.
+
+### CSoC import
+
+| Route | Role | What it does |
+| --- | --- | --- |
+| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter) and logs a summary: Waste Obligations' total, declarations fetched, pages and duration. If Waste Obligations keeps returning full pages more than 10 pages past its total, the run stops and logs a warning. Nothing is stored yet. `409` if a run is already in progress on this instance; `503` if the Waste Obligations settings aren't set. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | Not implemented yet (`501`). |
+
+A run is kept in memory: a restart loses it, and the one-run-at-a-time check covers only the instance that received
+the call.
+
+### Calling the API with Bruno
+
+The [Bruno](https://www.usebruno.com/) collection in [bruno/](bruno/) calls the health check and the admin endpoints,
+with `local` and `dev` environments. Open Bruno, click "Open collection" and select the [`bruno/`](bruno/) folder. See
+the [collection documentation](bruno/opencollection.yml) for the admin client and the secrets each environment needs.
 
 ### Running
 

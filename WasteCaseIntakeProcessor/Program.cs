@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using MongoDB.Driver;
 using MongoDB.Driver.Authentication.AWS;
 using Serilog;
+using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.Config;
+using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Endpoints;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Startup;
@@ -59,6 +62,8 @@ static void ConfigureServices(WebApplicationBuilder builder)
     ConfigureMongo(services, configuration);
 
     services.AddHealthChecks();
+    services.AddAdminAccess(configuration);
+    services.AddCsocImport();
     services.AddIntakeEventConsumer(configuration);
 }
 
@@ -107,10 +112,14 @@ static void ConfigureMiddleware(WebApplication app)
     app.UseSerilogRequestLogging();
 
     app.UseHeaderPropagation();
+
+    app.UseAuthentication();
+    app.UseAuthorization();
 }
 
 [ExcludeFromCodeCoverage]
 static void ConfigureEndpoints(WebApplication app)
 {
     app.MapHealthChecks("/health", new HealthCheckOptions());
+    app.MapAdminEndpoints().MapCsocImportEndpoints();
 }

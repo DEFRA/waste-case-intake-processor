@@ -1,0 +1,8 @@
+name: local
+variables:
+  - name: baseUrl
+    value: http://localhost:8085
+  - name: adminClientId
+    value: local-admin
+  - secret: true
+    name: adminClientSecret
