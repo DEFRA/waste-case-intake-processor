@@ -5,7 +5,7 @@ analytics events and creates cases in Case Management for submitted declarations
 
 > **Status:** queue consumer for `submission.created` events reads the declaration from Waste Obligations and calls Case
 > Management `POST /cases` with a `completionEvent` (no `callbackUrl`). See [AMCR-699](https://eaflood.atlassian.net/browse/AMCR-699).
-> Admin access and the CSoC import's extract run (read and count only) are also implemented.
+> Admin access and the CSoC import's extract run (reads Waste Obligations into staging) are also implemented.
 
 - [How it works](#how-it-works)
 - [Local development](#local-development)
@@ -131,11 +131,14 @@ just can't authenticate.
 
 | Route | Role | What it does |
 | --- | --- | --- |
-| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter) and logs a summary: Waste Obligations' total, declarations fetched, pages and duration. If Waste Obligations keeps returning full pages more than 10 pages past its total, the run stops and logs a warning. Nothing is stored yet. `409` if a run is already in progress on this instance; `503` if the Waste Obligations settings aren't set. |
-| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | Not implemented yet (`501`). |
+| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter), stages each one as received in `stagingSourceRecords`, reads Waste Obligations' total again at the end, and records its counts in the run. The run ends `Incomplete` rather than `Succeeded` if the total changed during the run, the total at the end couldn't be read, the number of declarations read differs from that total, or Waste Obligations kept returning full pages more than 10 pages past its total; an incomplete run must be repeated. A declaration without a status is staged without one. `409` if a CSoC run is already in progress on any instance; `503` if the Waste Obligations settings aren't set or the staging database can't be reached. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, inserted, updated, unchanged, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
 
-A run is kept in memory: a restart loses it, and the one-run-at-a-time check covers only the instance that received
-the call.
+Runs are recorded in the `stagingRuns` collection, which is also the lock: only one run per case type can be running, on
+any instance. A running run renews its 5-minute lease every minute, and each time it reads a page; if a renewal finds
+that another start has taken over, the run stops. If the service stops normally mid-run, it records the run as
+`Interrupted` itself; if its instance crashes, the next start marks the run `Interrupted` once the lease has lapsed. Run
+records hold no personal data.
 
 ### Calling the API with Bruno
 

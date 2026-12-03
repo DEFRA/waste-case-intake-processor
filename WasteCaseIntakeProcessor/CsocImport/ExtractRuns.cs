@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
@@ -6,37 +5,23 @@ namespace WasteCaseIntakeProcessor.CsocImport;
 public sealed record ExtractRun(string RunId, string StartedBy);
 
 /// <summary>
-/// Accepts one extract run at a time on this instance and hands it to <see cref="ExtractBackgroundService"/>.
-/// Kept in memory for now: a restart loses the run, and another instance doesn't know about it.
+/// Hands the extract runs this instance started to <see cref="ExtractBackgroundService"/>. Which run may start is
+/// decided by the run record's lock in Mongo, not here.
 /// </summary>
 public sealed class ExtractRuns
 {
     private readonly Channel<ExtractRun> _queue = Channel.CreateUnbounded<ExtractRun>(
         new UnboundedChannelOptions { SingleReader = true }
     );
-    private int _active;
 
-    public bool TryStart(string startedBy, [NotNullWhen(true)] out ExtractRun? run)
+    public void Enqueue(ExtractRun run)
     {
-        if (Interlocked.CompareExchange(ref _active, 1, 0) != 0)
-        {
-            run = null;
-            return false;
-        }
-
-        run = new ExtractRun(Guid.NewGuid().ToString("N"), startedBy);
-        if (_queue.Writer.TryWrite(run))
-            return true;
-
-        // Can't happen with an unbounded channel that is never completed; frees the slot rather than leaving this
-        // instance locked if that ever changes.
-        Finished();
-        run = null;
-        return false;
+        // Can't fail with an unbounded channel that is never completed. If it ever did, the run's lease lapses and
+        // the next start takes over.
+        if (!_queue.Writer.TryWrite(run))
+            throw new InvalidOperationException($"Extract run {run.RunId} could not be handed over.");
     }
 
     public IAsyncEnumerable<ExtractRun> ReadAll(CancellationToken cancellationToken) =>
         _queue.Reader.ReadAllAsync(cancellationToken);
-
-    public void Finished() => Volatile.Write(ref _active, 0);
 }

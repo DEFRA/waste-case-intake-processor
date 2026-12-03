@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 
@@ -40,11 +41,30 @@ internal static class Eventually
 
 internal static class Declarations
 {
+    /// <summary>A page of declarations with a status, each with its JSON as the client would return it.</summary>
     public static ComplianceDeclarationsPage Page(int count, int total, int page = 1) =>
-        new(
-            [.. Enumerable.Range(0, count).Select(i => new ComplianceDeclaration($"declaration-{page}-{i}", 1))],
+        Of(
+            total,
+            page,
+            [
+                .. Enumerable
+                    .Range(0, count)
+                    .Select(i => $$"""{ "id": "declaration-{{page}}-{{i}}", "version": 1, "status": "Submitted" }"""),
+            ]
+        );
+
+    /// <summary>A page built from each declaration's JSON, parsed as the client parses it.</summary>
+    public static ComplianceDeclarationsPage Of(int total, int page, params string[] declarations)
+    {
+        var json = declarations.Select(declaration => JsonDocument.Parse(declaration).RootElement.Clone()).ToList();
+        return new ComplianceDeclarationsPage(
+            [.. json.Select(element => element.Deserialize<ComplianceDeclaration>(JsonSerializerOptions.Web)!)],
             total,
             page,
             ComplianceDeclarationSearch.MaximumPageSize
-        );
+        )
+        {
+            ReceivedJson = json,
+        };
+    }
 }

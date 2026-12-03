@@ -246,6 +246,78 @@ public class WasteObligationsClientTests
         );
     }
 
+    [Fact]
+    public async Task SearchComplianceDeclarations_when_page_returned_keeps_each_declaration_json_as_received()
+    {
+        var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.OK, DeclarationsPage);
+        var client = CreateClient(handler);
+
+        var page = await client.SearchComplianceDeclarations(
+            new ComplianceDeclarationSearch { Page = 2, PageSize = 100 },
+            TestContext.Current.CancellationToken
+        );
+
+        var received = Assert.Single(page.ReceivedJson);
+        using var sample = JsonDocument.Parse(DeclarationsPage);
+        var sent = sample.RootElement.GetProperty("complianceDeclarations")[0];
+
+        // The same text, so the same fields in the same order, including the ones CIP doesn't model.
+        Assert.Equal(sent.GetRawText(), received.GetRawText());
+        Assert.Equal(
+            sent.EnumerateObject().Select(property => property.Name),
+            received.EnumerateObject().Select(property => property.Name)
+        );
+        Assert.Equal("Met", received.GetProperty("obligationStatus").GetString());
+        Assert.Equal(
+            "regulator@example.test",
+            received.GetProperty("organisation").GetProperty("regulatorEmail").GetString()
+        );
+        Assert.Equal(3, received.GetProperty("audit").GetArrayLength());
+        Assert.Equal(
+            "Recycling obligations changed",
+            received.GetProperty("audit")[2].GetProperty("reason").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task SearchComplianceDeclarations_when_several_declarations_returned_keeps_json_in_the_same_order()
+    {
+        const string body = """
+            {
+              "complianceDeclarations": [
+                { "id": "aaa", "version": 1, "status": "Submitted" },
+                { "status": "Accepted", "version": 4, "id": "bbb" },
+                { "id": "ccc", "version": 2 }
+              ],
+              "total": 3, "page": 1, "pageSize": 100
+            }
+            """;
+        var client = CreateClient(new StubHttpMessageHandler().RespondWith(HttpStatusCode.OK, body));
+
+        var page = await client.SearchComplianceDeclarations(
+            new ComplianceDeclarationSearch { Page = 1, PageSize = 100 },
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(["aaa", "bbb", "ccc"], page.ComplianceDeclarations.Select(declaration => declaration.Id));
+        Assert.Equal(["aaa", "bbb", "ccc"], page.ReceivedJson.Select(json => json.GetProperty("id").GetString()));
+        Assert.Equal(["status", "version", "id"], page.ReceivedJson[1].EnumerateObject().Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task SearchComplianceDeclarations_when_page_empty_returns_no_json()
+    {
+        var client = CreateClient(new StubHttpMessageHandler().RespondWith(HttpStatusCode.OK, EmptyPage));
+
+        var page = await client.SearchComplianceDeclarations(
+            new ComplianceDeclarationSearch { Page = 1, PageSize = 100 },
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Empty(page.ComplianceDeclarations);
+        Assert.Empty(page.ReceivedJson);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]

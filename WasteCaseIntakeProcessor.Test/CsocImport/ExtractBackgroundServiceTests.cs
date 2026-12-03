@@ -2,143 +2,384 @@ using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Startup;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
 
 public class ExtractBackgroundServiceTests
 {
+    private static readonly ExtractCounts s_counts = new()
+    {
+        TotalAtStart = 250,
+        TotalAtEnd = 250,
+        Fetched = 250,
+        Pages = 3,
+        Inserted = 200,
+        Updated = 40,
+        Unchanged = 8,
+    };
+
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
+    private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
     private readonly ExtractRuns _runs = new();
     private readonly LogCapture<ExtractBackgroundService> _log = new();
 
-    [Fact]
-    public async Task Run_when_extract_succeeds_logs_the_summary_and_frees_the_slot()
+    public ExtractBackgroundServiceTests()
     {
-        _extractor.Extract(Arg.Any<CancellationToken>()).Returns(new ExtractResult(250, 249, 3));
-        using var service = CreateService();
-        await service.StartAsync(TestContext.Current.CancellationToken);
+        _store
+            .Finish(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<ExtractCounts?>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+    }
 
-        Assert.True(_runs.TryStart("operator", out var run));
+    [Fact]
+    public async Task Run_when_extract_succeeds_records_the_counts_and_logs_the_summary()
+    {
+        ExtractReturns(s_counts);
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
 
         await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Information), "the summary log");
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
         var summary = Assert.Single(_log.Entries);
-        Assert.Contains(run.RunId, summary.Message, StringComparison.Ordinal);
+        Assert.Contains("run-1", summary.Message, StringComparison.Ordinal);
         Assert.Contains("started by operator", summary.Message, StringComparison.Ordinal);
-        Assert.Contains("total 250, fetched 249 in 3 pages", summary.Message, StringComparison.Ordinal);
-        await Eventually.True(() => _runs.TryStart("operator", out _), "the slot to be free again");
+        Assert.Contains(
+            "total 250 at start, 250 at end, fetched 250 in 3 pages",
+            summary.Message,
+            StringComparison.Ordinal
+        );
+        Assert.Contains("staged 200 inserted, 40 updated, 8 unchanged;", summary.Message, StringComparison.Ordinal);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData("page limit", 250, true, 250, "kept returning full pages")]
+    [InlineData("total changed", 251, false, 250, "total changed during the run")]
+    [InlineData("end total unknown", null, false, 250, "total at the end could not be read")]
+    [InlineData("fewer read than the total", 250, false, 249, "read 249 declarations, but Waste Obligations has 250")]
+    [InlineData("more read than the total", 250, false, 251, "read 251 declarations, but Waste Obligations has 250")]
+    public async Task Run_when_the_read_may_have_missed_declarations_records_it_as_incomplete(
+        string _,
+        int? totalAtEnd,
+        bool stoppedAtPageLimit,
+        int fetched,
+        string reason
+    )
+    {
+        var counts = s_counts with
+        {
+            TotalAtEnd = totalAtEnd,
+            StoppedAtPageLimit = stoppedAtPageLimit,
+            Fetched = fetched,
+        };
+        ExtractReturns(counts);
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(() => _log.Entries.Count == 1, "the summary log");
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Incomplete, counts, null, Arg.Any<CancellationToken>());
+        var summary = Assert.Single(_log.Entries);
+        Assert.Equal(LogLevel.Warning, summary.Level);
+        Assert.Contains("incomplete", summary.Message, StringComparison.Ordinal);
+        Assert.Contains(reason, summary.Message, StringComparison.Ordinal);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task Run_when_waste_obligations_fails_logs_the_error_and_frees_the_slot()
+    public async Task Run_when_waste_obligations_fails_records_the_failure_with_the_counts_so_far()
     {
+        var soFar = new ExtractCounts
+        {
+            TotalAtStart = 250,
+            Fetched = 100,
+            Pages = 1,
+            Inserted = 100,
+        };
         _extractor
-            .Extract(Arg.Any<CancellationToken>())
-            .Returns<ExtractResult>(_ =>
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns<ExtractCounts>(call =>
+            {
+                call.Arg<IProgress<ExtractCounts>?>()!.Report(soFar);
                 throw new HttpRequestException(
                     "Response status code does not indicate success: 500",
                     null,
                     HttpStatusCode.InternalServerError
-                )
+                );
+            });
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        // The error is logged just before the outcome is recorded: wait for the record.
+        await Eventually.True(FinishWasCalled, "the failure to be recorded");
+        await _store
+            .Received(1)
+            .Finish(
+                "run-1",
+                StagingRunStatus.Failed,
+                soFar,
+                new StagingRunError { Type = "HttpRequestException", StatusCode = 500 },
+                Arg.Any<CancellationToken>()
             );
-        using var service = CreateService();
-        await service.StartAsync(TestContext.Current.CancellationToken);
-
-        Assert.True(_runs.TryStart("operator", out var run));
-
-        await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Error), "the error log");
         var error = Assert.Single(_log.Entries);
-        Assert.Contains(run.RunId, error.Message, StringComparison.Ordinal);
+        Assert.Contains("run-1", error.Message, StringComparison.Ordinal);
         Assert.Contains("HttpRequestException", error.Message, StringComparison.Ordinal);
         Assert.Contains("500", error.Message, StringComparison.Ordinal);
         Assert.IsType<HttpRequestException>(error.Exception);
-        await Eventually.True(() => _runs.TryStart("operator", out _), "the slot to be free again");
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task Run_when_a_timeout_cancels_the_read_logs_a_failure_not_a_stop_and_frees_the_slot()
+    public async Task Run_when_a_timeout_cancels_the_read_records_a_failure_not_an_interruption()
     {
         _extractor
-            .Extract(Arg.Any<CancellationToken>())
-            .Returns<ExtractResult>(_ => throw new TaskCanceledException("The request timed out."));
-        using var service = CreateService();
-        await service.StartAsync(TestContext.Current.CancellationToken);
+            .Extract(Arg.Any<string>(), Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TaskCanceledException("The request timed out."));
+        using var service = await StartService();
 
-        Assert.True(_runs.TryStart("operator", out var run));
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
 
-        await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Error), "the error log");
-        var error = Assert.Single(_log.Entries);
-        Assert.Contains(run.RunId, error.Message, StringComparison.Ordinal);
-        Assert.IsType<TaskCanceledException>(error.Exception);
-        await Eventually.True(() => _runs.TryStart("operator", out _), "the slot to be free again");
+        // The error is logged just before the outcome is recorded: wait for the record.
+        await Eventually.True(FinishWasCalled, "the failure to be recorded");
+        await _store
+            .Received(1)
+            .Finish(
+                "run-1",
+                StagingRunStatus.Failed,
+                null,
+                new StagingRunError { Type = "TaskCanceledException" },
+                Arg.Any<CancellationToken>()
+            );
+        Assert.IsType<TaskCanceledException>(Assert.Single(_log.Entries).Exception);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task Run_when_extract_stops_at_the_page_limit_logs_a_warning()
+    public async Task Run_when_the_lease_was_lost_records_nothing_and_logs_a_warning()
     {
         _extractor
-            .Extract(Arg.Any<CancellationToken>())
-            .Returns(new ExtractResult(150, 1200, 12, StoppedAtPageLimit: true));
-        using var service = CreateService();
-        await service.StartAsync(TestContext.Current.CancellationToken);
+            .Extract(Arg.Any<string>(), Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new StagingRunLostException("run-1"));
+        using var service = await StartService();
 
-        Assert.True(_runs.TryStart("operator", out var run));
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
 
-        await Eventually.True(() => _log.Entries.Count == 1, "the summary log");
-        var summary = Assert.Single(_log.Entries);
-        Assert.Equal(LogLevel.Warning, summary.Level);
-        Assert.Contains(run.RunId, summary.Message, StringComparison.Ordinal);
-        Assert.Contains("page limit", summary.Message, StringComparison.Ordinal);
+        await Eventually.True(() => _log.Entries.Count == 1, "the warning");
+        var warning = Assert.Single(_log.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("run-1", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("lease", warning.Message, StringComparison.Ordinal);
+        await _store
+            .DidNotReceiveWithAnyArgs()
+            .Finish(default!, default, default, default, TestContext.Current.CancellationToken);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task Run_when_host_stops_during_extract_logs_that_it_stopped()
+    public async Task Run_when_host_stops_during_extract_records_the_run_as_interrupted()
     {
         var reading = new TaskCompletionSource();
         _extractor
-            .Extract(Arg.Any<CancellationToken>())
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
                 reading.TrySetResult();
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return new ExtractResult(0, 0, 0);
+                return s_counts;
             });
-        using var service = CreateService();
-        await service.StartAsync(TestContext.Current.CancellationToken);
-        Assert.True(_runs.TryStart("operator", out var run));
+        using var service = await StartService();
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
         await reading.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         await service.StopAsync(TestContext.Current.CancellationToken);
 
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Interrupted, null, null, Arg.Any<CancellationToken>());
         var stopped = Assert.Single(_log.Entries);
         Assert.Equal(LogLevel.Warning, stopped.Level);
-        Assert.Contains(run.RunId, stopped.Message, StringComparison.Ordinal);
+        Assert.Contains("run-1", stopped.Message, StringComparison.Ordinal);
         Assert.Contains("stopped", stopped.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_when_recording_the_result_fails_logs_it_and_takes_the_next_run()
+    {
+        ExtractReturns(s_counts);
+        _store
+            .Finish(
+                "run-1",
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<ExtractCounts?>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .ThrowsAsync(new TimeoutException("Mongo is unreachable."));
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+        _runs.Enqueue(new ExtractRun("run-2", "operator"));
+
+        await Eventually.True(
+            () => _store.ReceivedCalls().Any(call => Equals(call.GetArguments()[0], "run-2")),
+            "the second run to be recorded"
+        );
+        var failure = Assert.Single(_log.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains("run-1", failure.Message, StringComparison.Ordinal);
+        Assert.IsType<TimeoutException>(failure.Exception);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_result_arrives_after_the_run_was_interrupted_logs_a_warning()
+    {
+        ExtractReturns(s_counts);
+        _store
+            .Finish(
+                "run-1",
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<ExtractCounts?>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Warning), "the warning");
+        Assert.Contains(
+            _log.Entries,
+            entry =>
+                entry.Level == LogLevel.Warning && entry.Message.Contains("no longer running", StringComparison.Ordinal)
+        );
+        await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
     public async Task Run_waits_for_startup_before_extracting()
     {
         var startup = new ApplicationStartup();
-        _extractor.Extract(Arg.Any<CancellationToken>()).Returns(new ExtractResult(0, 0, 1));
-        using var service = CreateService(startup);
-        await service.StartAsync(TestContext.Current.CancellationToken);
-        _runs.TryStart("operator", out _);
+        ExtractReturns(s_counts);
+        using var service = await StartService(startup);
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
 
         await Task.Delay(200, TestContext.Current.CancellationToken);
-        await _extractor.DidNotReceive().Extract(Arg.Any<CancellationToken>());
+        await _extractor.DidNotReceiveWithAnyArgs().Extract(default!, default, TestContext.Current.CancellationToken);
 
         startup.MarkStarted();
         await Eventually.True(() => _log.Entries.Count == 1, "the run after start-up");
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
-    private ExtractBackgroundService CreateService(ApplicationStartup? startup = null)
+    private bool FinishWasCalled() =>
+        _store.ReceivedCalls().Any(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.Finish));
+
+    [Fact]
+    public async Task Run_renews_the_lease_on_a_timer_while_the_extract_runs_and_stops_after()
+    {
+        RenewLeaseReturns(true);
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(400, TestContext.Current.CancellationToken);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        var renewals = HeartbeatRenewals();
+        Assert.True(renewals >= 3, $"expected the lease renewed during the run, got {renewals}");
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(renewals, HeartbeatRenewals());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_heartbeat_finds_the_run_taken_over_stops_the_extract_and_records_nothing()
+    {
+        RenewLeaseReturns(false);
+        var cancelled = new TaskCompletionSource();
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var token = call.Arg<CancellationToken>();
+                token.Register(() => cancelled.TrySetResult());
+                await Task.Delay(Timeout.Infinite, token);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await Eventually.True(() => _log.Entries.Count == 1, "the warning");
+        var warning = Assert.Single(_log.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("lease", warning.Message, StringComparison.Ordinal);
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_a_timed_renewal_fails_keeps_going()
+    {
+        _store
+            .RenewLease("run-1", null, Arg.Any<CancellationToken>())
+            .Returns(_ => throw new TimeoutException("Mongo is unreachable."), _ => Task.FromResult(true));
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Delay(300, TestContext.Current.CancellationToken);
+                return s_counts;
+            });
+        using var service = await StartService(heartbeat: TimeSpan.FromMilliseconds(50));
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
+        Assert.Contains(_log.Entries, entry => entry.Level == LogLevel.Warning && entry.Exception is TimeoutException);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    private void RenewLeaseReturns(bool renewed) =>
+        _store.RenewLease(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(renewed);
+
+    private int HeartbeatRenewals() =>
+        _store.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.RenewLease));
+
+    private void ExtractReturns(ExtractCounts counts) =>
+        _extractor
+            .Extract(Arg.Any<string>(), Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(counts);
+
+    private async Task<ExtractBackgroundService> StartService(
+        ApplicationStartup? startup = null,
+        TimeSpan? heartbeat = null
+    )
     {
         if (startup is null)
         {
@@ -146,7 +387,15 @@ public class ExtractBackgroundServiceTests
             startup.MarkStarted();
         }
 
-        var provider = new ServiceCollection().AddSingleton(_extractor).BuildServiceProvider();
-        return new ExtractBackgroundService(startup, _runs, provider.GetRequiredService<IServiceScopeFactory>(), _log);
+        var provider = new ServiceCollection().AddSingleton(_extractor).AddSingleton(_store).BuildServiceProvider();
+        var service = new ExtractBackgroundService(
+            startup,
+            _runs,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            _log,
+            heartbeat ?? StagingRunStore.HeartbeatInterval
+        );
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        return service;
     }
 }

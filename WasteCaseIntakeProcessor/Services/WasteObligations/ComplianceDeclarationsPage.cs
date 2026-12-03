@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
 // Only what is needed to store a row is required: the page itself, and each declaration's id and version.
@@ -9,7 +12,16 @@ public sealed record ComplianceDeclarationsPage(
     int Total,
     int Page,
     int PageSize
-);
+)
+{
+    /// <summary>
+    /// Each declaration's JSON exactly as Waste Obligations sent it, in the same order as
+    /// <see cref="ComplianceDeclarations"/>: every field, including those not modelled here, in Waste Obligations'
+    /// order. Set by the client; not part of the response's shape.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<JsonElement> ReceivedJson { get; init; } = [];
+}
 
 public sealed record ComplianceDeclaration(
     string Id,

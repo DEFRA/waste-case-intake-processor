@@ -8,14 +8,14 @@ public interface IStagingSourceRecordStore
 {
     /// <summary>
     /// Stages a record read by a run: inserts it if new, replaces it in place if its source version, status or payload
-    /// changed, and otherwise only records the run that saw it.
+    /// changed, leaves it alone if a newer version is staged, and otherwise only records the run that saw it.
     /// </summary>
     Task<StagingUpsertOutcome> Upsert(StagedSourceRecordWrite record, CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// The staging collection of source records, one document per case type and source id. One run writes at a time, so
-/// two writes to the same record don't race.
+/// The staging collection of source records, one document per case type and source id. One run writes at a time, and
+/// a record is never replaced by an older version.
 /// </summary>
 public sealed class StagingSourceRecordStore(IMongoDbClientFactory connectionFactory, ILoggerFactory loggerFactory)
     : MongoService<StagedSourceRecord>(connectionFactory, CollectionName, loggerFactory),
@@ -42,18 +42,26 @@ public sealed class StagingSourceRecordStore(IMongoDbClientFactory connectionFac
         if (unchanged.MatchedCount == 1)
             return StagingUpsertOutcome.Unchanged;
 
-        var written = await Collection.UpdateOneAsync(
-            sameRecord,
-            s_update
-                .Set(x => x.SourceVersion, record.SourceVersion)
-                .Set(x => x.SourceStatus, record.SourceStatus)
-                .Set(x => x.Payload, record.Payload)
-                .Set(x => x.LastSeenRunId, record.RunId),
-            new UpdateOptions { IsUpsert = true },
-            cancellationToken
-        );
+        try
+        {
+            // A newer version staged: nothing matches and the insert fails on the unique index.
+            var written = await Collection.UpdateOneAsync(
+                sameRecord & s_filter.Lte(x => x.SourceVersion, record.SourceVersion),
+                s_update
+                    .Set(x => x.SourceVersion, record.SourceVersion)
+                    .Set(x => x.SourceStatus, record.SourceStatus)
+                    .Set(x => x.Payload, record.Payload)
+                    .Set(x => x.LastSeenRunId, record.RunId),
+                new UpdateOptions { IsUpsert = true },
+                cancellationToken
+            );
 
-        return written.UpsertedId is null ? StagingUpsertOutcome.Updated : StagingUpsertOutcome.Inserted;
+            return written.UpsertedId is null ? StagingUpsertOutcome.Updated : StagingUpsertOutcome.Inserted;
+        }
+        catch (MongoWriteException exception) when (exception.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return StagingUpsertOutcome.Older;
+        }
     }
 
     // An explicit $eq: a plain equality would render { payload: { ... } }, which Mongo reads as an operator expression

@@ -18,7 +18,8 @@ public sealed record StagedSourceRecord
 
     public required int SourceVersion { get; init; }
 
-    public required string SourceStatus { get; init; }
+    /// <summary>The source's status; null if the source sent none, so the record is still staged.</summary>
+    public string? SourceStatus { get; init; }
 
     /// <summary>The record as the source system returned it.</summary>
     public required BsonDocument Payload { get; init; }
@@ -31,19 +32,23 @@ public sealed record StagedSourceRecordWrite(
     string CaseType,
     string SourceSystemId,
     int SourceVersion,
-    string SourceStatus,
+    string? SourceStatus,
     BsonDocument Payload,
     string RunId
 );
 
+/// <summary>What staging did with a record.</summary>
 public enum StagingUpsertOutcome
 {
-    /// <summary>A record not staged before.</summary>
+    /// <summary>New; staged for the first time.</summary>
     Inserted,
 
-    /// <summary>The source version, status or payload changed, so the record was replaced.</summary>
+    /// <summary>Version, status or payload changed; replaced.</summary>
     Updated,
 
-    /// <summary>Same version, status and payload; only the run that last saw it changed.</summary>
+    /// <summary>No change; only the last run is updated.</summary>
     Unchanged,
+
+    /// <summary>A newer version is staged; nothing written.</summary>
+    Older,
 }

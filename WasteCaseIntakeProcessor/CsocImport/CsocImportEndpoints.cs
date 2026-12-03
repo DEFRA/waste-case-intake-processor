@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using MongoDB.Driver;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.Config;
-using WasteCaseIntakeProcessor.Services.WasteObligations;
+using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Staging;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
 
@@ -15,20 +17,10 @@ public static class CsocImportEndpoints
         var import = admin.MapGroup("/csoc-import");
 
         import.MapPost("/extract", StartExtract).RequireAuthorization(PolicyNames.Run);
-
-        import
-            .MapGet(
-                "/runs/{runId}",
-                (string runId) =>
-                    Results.Problem(
-                        statusCode: StatusCodes.Status501NotImplemented,
-                        detail: "Reading a run is not implemented yet."
-                    )
-            )
-            .RequireAuthorization(PolicyNames.Read);
+        import.MapGet("/runs/{runId}", GetRun).RequireAuthorization(PolicyNames.Read);
     }
 
-    private static IResult StartExtract(
+    private static async Task<IResult> StartExtract(
         HttpContext context,
         [FromServices] ExtractRuns runs,
         [FromServices] IOptions<WasteObligationsOptions> wasteObligations
@@ -41,14 +33,91 @@ public static class CsocImportEndpoints
             );
 
         var startedBy = context.User.FindFirstValue(Claims.ClientId) ?? "unknown";
-        if (!runs.TryStart(startedBy, out var run))
+        StagingRun? run;
+        try
+        {
+            // Resolved here, not as a parameter: creating the store reaches Mongo, which may be unreachable. Not
+            // cancelled with the request: a caller that disconnects mid-insert would leave a running record that no
+            // background service picks up, holding the lock until its lease lapses.
+            run = await context
+                .RequestServices.GetRequiredService<IStagingRunStore>()
+                .TryStart(CsocCaseIntakeMapper.CaseType, StagingRunKind.Extract, startedBy, CancellationToken.None);
+        }
+        catch (Exception exception) when (IsMongoUnavailable(exception))
+        {
+            return StagingUnavailable(context, exception);
+        }
+
+        if (run is null)
             return Results.Problem(
                 statusCode: StatusCodes.Status409Conflict,
-                detail: "An extract run is already in progress on this instance."
+                detail: "An extract run is already in progress."
             );
+
+        runs.Enqueue(new ExtractRun(run.Id, startedBy));
 
         // A relative reference (no leading '/'): it resolves against the request URL, so it keeps any gateway path
         // prefix in front of /admin. CIP can't build an absolute URL, as it only knows its own internal address.
-        return Results.Accepted($"runs/{run.RunId}", new { runId = run.RunId });
+        return Results.Accepted($"runs/{run.Id}", new { runId = run.Id });
+    }
+
+    private static async Task<IResult> GetRun(string runId, HttpContext context, CancellationToken cancellationToken)
+    {
+        StagingRun? run;
+        try
+        {
+            run = await context.RequestServices.GetRequiredService<IStagingRunStore>().Get(runId, cancellationToken);
+        }
+        catch (Exception exception) when (IsMongoUnavailable(exception))
+        {
+            return StagingUnavailable(context, exception);
+        }
+
+        return run is null
+            ? Results.Problem(statusCode: StatusCodes.Status404NotFound, detail: "No run with that id.")
+            : Results.Ok(RunResponse.From(run));
+    }
+
+    // Server selection gives up with a TimeoutException; the driver's own errors are MongoExceptions.
+    private static bool IsMongoUnavailable(Exception exception) => exception is MongoException or TimeoutException;
+
+    private static IResult StagingUnavailable(HttpContext context, Exception exception)
+    {
+        context
+            .RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(CsocImportEndpoints))
+            .LogError(exception, "The staging database is unavailable: {ErrorType}", exception.GetType().Name);
+
+        return Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            detail: "The staging database is unavailable."
+        );
+    }
+
+    /// <summary>A run as the read endpoint returns it. No personal data.</summary>
+    private sealed record RunResponse(
+        string RunId,
+        string CaseType,
+        string Kind,
+        string Status,
+        string StartedBy,
+        DateTime StartedAt,
+        DateTime? FinishedAt,
+        ExtractCounts? Extract,
+        StagingRunError? Error
+    )
+    {
+        public static RunResponse From(StagingRun run) =>
+            new(
+                run.Id,
+                run.CaseType,
+                run.Kind,
+                run.Status.ToString(),
+                run.StartedBy,
+                run.StartedAt,
+                run.FinishedAt,
+                run.Extract,
+                run.Error
+            );
     }
 }
