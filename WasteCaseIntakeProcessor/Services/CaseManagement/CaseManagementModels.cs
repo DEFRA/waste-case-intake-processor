@@ -13,7 +13,10 @@ public sealed record CaseIntakeRequest(
     string OrgId,
     string ProducerType,
     IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData,
-    string? Source = null
+    string? Source = null,
+    // Bulk load only; left out of live intake's body.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InitialState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt = null
 );
 
 public sealed record CompletionEventIntakeRequest(string EventType, JsonElement Payload);
