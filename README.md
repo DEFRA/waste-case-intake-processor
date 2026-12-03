@@ -118,8 +118,7 @@ credentials gets `401`, and a client without the route's role gets `403`; an aut
 service has finished starting. `/health` stays anonymous.
 
 The `/admin` routes exist only when `AdminEndpoints__Enabled` is `true`. It is `false` by default and `true` locally
-(`appsettings.Development.json`); deployed environments switch it on through CDP app config. While it is off, every
-`/admin` route answers `404`.
+(`appsettings.Development.json`). While it is off, every `/admin` route answers `404`.
 
 | Setting | Purpose |
 | --- | --- |

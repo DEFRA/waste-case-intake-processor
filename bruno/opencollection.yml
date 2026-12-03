@@ -57,7 +57,7 @@ docs:
     dotnet run --project WasteCaseIntakeProcessor --launch-profile WasteCaseIntakeProcessor
     ```
 
-    `Start extract` also needs the `WasteObligations__*` settings (see the README). The `/admin` routes exist only when `AdminEndpoints__Enabled=true`: on locally (Development), and switched on through CDP app config for `dev`.
+    `Start extract` also needs the `WasteObligations__*` settings (see the README). The `/admin` routes exist only when `AdminEndpoints__Enabled=true` (on locally, in Development).
 
     ## How requests are authenticated
 

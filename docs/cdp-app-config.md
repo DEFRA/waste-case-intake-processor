@@ -20,7 +20,7 @@ Waste Obligations read credentials (`WasteObligations__*`) remain as documented 
 
 | Item | Where | Notes |
 | --- | --- | --- |
-| `AdminEndpoints__Enabled` | cdp-app-config | `true` maps the `/admin` routes (today the CSoC import's). Defaults to `false`; while it is off, every `/admin` route answers `404`. `true` in dev and test, `false` elsewhere for now. |
+| `AdminEndpoints__Enabled` | cdp-app-config | `true` maps the `/admin` routes (today the CSoC import's). Defaults to `false`; while it is off, every `/admin` route answers `404`. |
 
 ## Case Management side (usually no code change)
 
