@@ -182,6 +182,8 @@ public sealed class ExtractBackgroundService(
             { StoppedAtPageLimit: true } => "Waste Obligations kept returning full pages past its total",
             { TotalAtEnd: null } => "Waste Obligations' total at the end could not be read",
             _ when counts.TotalAtEnd != counts.TotalAtStart => "Waste Obligations' total changed during the run",
+            _ when counts.Fetched != counts.TotalAtEnd =>
+                $"the run read {counts.Fetched} declarations, but Waste Obligations has {counts.TotalAtEnd}",
             _ => null,
         };
 

@@ -65,17 +65,25 @@ public class ExtractBackgroundServiceTests
     }
 
     [Theory]
-    [InlineData("page limit", 250, true, "kept returning full pages")]
-    [InlineData("total changed", 251, false, "total changed during the run")]
-    [InlineData("end total unknown", null, false, "total at the end could not be read")]
+    [InlineData("page limit", 250, true, 250, "kept returning full pages")]
+    [InlineData("total changed", 251, false, 250, "total changed during the run")]
+    [InlineData("end total unknown", null, false, 250, "total at the end could not be read")]
+    [InlineData("fewer read than the total", 250, false, 249, "read 249 declarations, but Waste Obligations has 250")]
+    [InlineData("more read than the total", 250, false, 251, "read 251 declarations, but Waste Obligations has 250")]
     public async Task Run_when_the_read_may_have_missed_declarations_records_it_as_incomplete(
         string _,
         int? totalAtEnd,
         bool stoppedAtPageLimit,
+        int fetched,
         string reason
     )
     {
-        var counts = s_counts with { TotalAtEnd = totalAtEnd, StoppedAtPageLimit = stoppedAtPageLimit };
+        var counts = s_counts with
+        {
+            TotalAtEnd = totalAtEnd,
+            StoppedAtPageLimit = stoppedAtPageLimit,
+            Fetched = fetched,
+        };
         ExtractReturns(counts);
         using var service = await StartService();
 
