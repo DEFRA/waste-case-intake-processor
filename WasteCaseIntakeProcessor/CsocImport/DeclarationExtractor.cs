@@ -1,4 +1,3 @@
-using MongoDB.Bson;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
@@ -121,7 +120,7 @@ public sealed class DeclarationExtractor(
                     declaration.Id,
                     declaration.Version,
                     declaration.Status,
-                    BsonDocument.Parse(page.ReceivedJson[i].GetRawText()),
+                    StagedPayload.FromJson(page.ReceivedJson[i]),
                     runId
                 ),
                 cancellationToken

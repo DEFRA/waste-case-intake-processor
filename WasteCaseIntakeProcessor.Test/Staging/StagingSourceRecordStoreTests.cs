@@ -193,6 +193,22 @@ public class StagingSourceRecordStoreTests(MongoIntegrationFixture mongo) : ICla
     }
 
     [Fact]
+    public async Task Upsert_when_the_payload_has_decimals_the_same_record_again_is_unchanged()
+    {
+        var store = CreateStore();
+        var record = Record(version: 1, status: "Submitted", runId: "run-1") with
+        {
+            Payload = Payload("Submitted").Add("obligationCoveragePercentage", new BsonDecimal128(87.30m)),
+        };
+        await store.Upsert(record, Token);
+
+        var outcome = await store.Upsert(record with { RunId = "run-2" }, Token);
+
+        Assert.Equal(StagingUpsertOutcome.Unchanged, outcome);
+        Assert.Equal(87.30m, Assert.Single(await RawDocuments())["payload"]["obligationCoveragePercentage"].AsDecimal);
+    }
+
+    [Fact]
     public async Task Upsert_when_status_is_missing_stores_it_as_null_and_compares_it()
     {
         var store = CreateStore();
