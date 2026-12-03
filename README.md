@@ -117,6 +117,9 @@ Routes under `/admin` need Basic credentials for a client on this service's own 
 credentials gets `401`, and a client without the route's role gets `403`; an authorised call gets `503` until the
 service has finished starting. `/health` stays anonymous.
 
+The `/admin` routes exist only when `AdminEndpoints__Enabled` is `true`. It is `false` by default and `true` locally
+(`appsettings.Development.json`). While it is off, every `/admin` route answers `404`.
+
 | Setting | Purpose |
 | --- | --- |
 | `Acl__Clients__<clientId>__Type` | `ApiKey`. |

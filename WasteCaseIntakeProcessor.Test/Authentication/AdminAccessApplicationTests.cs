@@ -1,5 +1,8 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using WasteCaseIntakeProcessor.Authentication;
 
 namespace WasteCaseIntakeProcessor.Test.Authentication;
 
@@ -40,6 +43,37 @@ public class AdminAccessApplicationTests
         var response = await http.SendAsync(request, cancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_routes_when_admin_endpoints_are_switched_off_are_not_mapped_and_answer_not_found()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var secret = AdminTestHost.NewSecret();
+        var settings = new Dictionary<string, string?> { ["AdminEndpoints:Enabled"] = "false" };
+        foreach (var entry in AdminTestHost.Client("admin", secret, Scopes.Run, Scopes.Read))
+            settings[entry.Key] = entry.Value;
+        await using var factory = CreateFactory(settings);
+        using var http = factory.CreateClient();
+
+        Assert.DoesNotContain(
+            factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>(),
+            endpoint => endpoint.RoutePattern.RawText?.StartsWith("/admin", StringComparison.Ordinal) == true
+        );
+        foreach (
+            var (method, path) in new[]
+            {
+                (HttpMethod.Post, "/admin/csoc-import/extract"),
+                (HttpMethod.Get, "/admin/csoc-import/runs/any-run"),
+            }
+        )
+        foreach (var header in new[] { AdminTestHost.Basic("admin", secret), null })
+        {
+            using var request = new HttpRequestMessage(method, path);
+            request.Headers.Authorization = header;
+            var response = await http.SendAsync(request, cancellationToken);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
     }
 
     private static WebApplicationFactory<Program> CreateFactory(Dictionary<string, string?> settings) =>
