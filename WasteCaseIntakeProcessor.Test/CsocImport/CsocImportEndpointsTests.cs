@@ -331,6 +331,7 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         {
             ["Mongo:DatabaseUri"] = mongoUri ?? mongo.ConnectionString,
             ["Mongo:DatabaseName"] = _databaseName,
+            ["AdminEndpoints:Enabled"] = "true",
         };
         foreach (var entry in AdminTestHost.Client("runner", s_secret, Scopes.Run))
             settings[entry.Key] = entry.Value;

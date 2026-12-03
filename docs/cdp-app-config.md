@@ -16,6 +16,12 @@ Config for deployed environments is normally maintained in **DEFRA/cdp-app-confi
 
 Waste Obligations read credentials (`WasteObligations__*`) remain as documented in the [README](../README.md).
 
+## Switching on the admin endpoints
+
+| Item | Where | Notes |
+| --- | --- | --- |
+| `AdminEndpoints__Enabled` | cdp-app-config | `true` maps the `/admin` routes (today the CSoC import's). Defaults to `false`; while it is off, every `/admin` route answers `404`. `true` in dev and test, `false` elsewhere for now. |
+
 ## Case Management side (usually no code change)
 
 Case Management should already expose `AUTH_SHARED_SECRET__CASE_INTAKE` and `Auth__CaseIntakeClientId` (default
