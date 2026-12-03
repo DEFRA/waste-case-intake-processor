@@ -12,6 +12,7 @@ public static class ServiceCollectionExtensions
     {
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IStagingSourceRecordStore, StagingSourceRecordStore>();
+        services.AddSingleton<IStagingCaseStore, StagingCaseStore>();
         services.AddSingleton<IStagingRunStore, StagingRunStore>();
 
         return services;

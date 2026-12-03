@@ -25,6 +25,7 @@ public class StagingRegistrationTests
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         var services = factory.Services.GetRequiredService<IServiceProviderIsService>();
         Assert.True(services.IsService(typeof(IStagingSourceRecordStore)));
+        Assert.True(services.IsService(typeof(IStagingCaseStore)));
         Assert.True(services.IsService(typeof(IStagingRunStore)));
         Assert.Same(TimeProvider.System, factory.Services.GetRequiredService<TimeProvider>());
     }
