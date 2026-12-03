@@ -65,3 +65,19 @@ public sealed record StagedCaseWrite(
 {
     public StagedCaseStatus Status => InvalidReason is null ? StagedCaseStatus.Pending : StagedCaseStatus.Invalid;
 }
+
+/// <summary>What staging did with a case.</summary>
+public enum StagingUpsertOutcome
+{
+    /// <summary>New; staged for the first time.</summary>
+    Inserted,
+
+    /// <summary>Source version or what was worked out changed; replaced.</summary>
+    Updated,
+
+    /// <summary>No change; only the last run is updated.</summary>
+    Unchanged,
+
+    /// <summary>A newer version is staged; nothing written.</summary>
+    Older,
+}
