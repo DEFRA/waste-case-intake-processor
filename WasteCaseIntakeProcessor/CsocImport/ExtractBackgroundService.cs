@@ -181,7 +181,7 @@ public sealed class ExtractBackgroundService(
         {
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning(
-                    "CSoC extract run {RunId} started by {StartedBy} is incomplete ({Reason}): Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {Pending} pending, {Invalid} invalid, {DeletedInSource} no longer in Waste Obligations; {DurationMs} ms",
+                    "CSoC extract run {RunId} started by {StartedBy} is incomplete ({Reason}): Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {Pending} pending, {Invalid} invalid; {DurationMs} ms",
                     run.RunId,
                     run.StartedBy,
                     incomplete,
@@ -194,7 +194,6 @@ public sealed class ExtractBackgroundService(
                     counts.Unchanged,
                     counts.Pending,
                     counts.Invalid,
-                    counts.DeletedInSource,
                     durationMs
                 );
         }
