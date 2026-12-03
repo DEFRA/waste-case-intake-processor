@@ -134,8 +134,8 @@ just can't authenticate.
 
 | Route | Role | What it does |
 | --- | --- | --- |
-| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter), stages each one as received in `stagingSourceRecords`, reads Waste Obligations' total again at the end, and records its counts in the run. The run ends `Incomplete` rather than `Succeeded` if the total changed during the run, the total at the end couldn't be read, the number of declarations read differs from that total, or Waste Obligations kept returning full pages more than 10 pages past its total; an incomplete run must be repeated. A declaration without a status is staged without one. `409` if a CSoC run is already in progress on any instance; `503` if the Waste Obligations settings aren't set or the staging database can't be reached. |
-| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, inserted, updated, unchanged, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
+| `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter), works out the case each one becomes (Case Management's request and the decision note, or why it can't be created) and stages it in `stagingCases`, reads Waste Obligations' total again at the end, and records its counts in the run. After a complete read, staged cases not yet loaded whose declaration Waste Obligations no longer has are marked invalid, `deleted-in-source`. The run ends `Incomplete` rather than `Succeeded` if the total changed during the run, the total at the end couldn't be read, the number of declarations read differs from that total, or Waste Obligations kept returning full pages more than 10 pages past its total; an incomplete run must be repeated. `409` if a CSoC run is already in progress on any instance; `503` if the Waste Obligations settings aren't set or the staging database can't be reached. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, cases inserted, updated and unchanged, pending and invalid, deleted in Waste Obligations, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
 
 Runs are recorded in the `stagingRuns` collection, which is also the lock: only one run per case type can be running, on
 any instance. A running run renews its 5-minute lease every minute, and each time it reads a page; if a renewal finds
@@ -165,9 +165,9 @@ The template includes MongoDB. Locally it is started by Docker Compose (`docker 
 environments the credentials are provided as environment variables, and you can use the CDP Terminal to inspect the
 database.
 
-The `stagingSourceRecords` collection holds records read from source systems for an import (for CSoC, Waste
-Obligations declarations), one per case type and source id. It holds personal data; deleting a case type's records
-after its import is signed off is not built yet.
+The `stagingCases` collection holds the cases an import expects to create (for CSoC, one per Waste Obligations
+declaration), one per case type and source id: Case Management's request and the decision note, or why the case can't
+be created. It holds personal data; deleting a case type's cases after its import is signed off is not built yet.
 
 ## Testing
 

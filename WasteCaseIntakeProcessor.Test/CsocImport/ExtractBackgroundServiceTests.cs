@@ -20,6 +20,9 @@ public class ExtractBackgroundServiceTests
         Inserted = 200,
         Updated = 40,
         Unchanged = 8,
+        Pending = 230,
+        Invalid = 18,
+        DeletedInSource = 2,
     };
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
@@ -61,6 +64,11 @@ public class ExtractBackgroundServiceTests
             StringComparison.Ordinal
         );
         Assert.Contains("staged 200 inserted, 40 updated, 8 unchanged;", summary.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "230 pending, 18 invalid, 2 no longer in Waste Obligations;",
+            summary.Message,
+            StringComparison.Ordinal
+        );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
