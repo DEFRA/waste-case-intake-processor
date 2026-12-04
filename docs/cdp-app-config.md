@@ -22,14 +22,6 @@ Waste Obligations read credentials (`WasteObligations__*`) remain as documented 
 | --- | --- | --- |
 | `AdminEndpoints__Enabled` | cdp-app-config | `true` maps the `/admin` routes (today the CSoC import's). Defaults to `false`; while it is off, every `/admin` route answers `404`. |
 
-## Switching on metrics
-
-| Item | Where | Notes |
-| --- | --- | --- |
-| `AWS_EMF_ENABLED` | cdp-app-config | `true` exports the `StagingCases` metric as CloudWatch embedded metric format logs. Defaults to `false`. |
-| `AWS_EMF_NAMESPACE` | cdp-app-config | The CloudWatch namespace. If metrics are switched on without a valid one, the service logs an error and runs without metrics. |
-| `AWS_EMF_ENVIRONMENT`, `AWS_EMF_AGENT_ENDPOINT` | cdp-app-config | Set CDP's collector routing explicitly (`Agent` and its endpoint): SDK 2.2.0 works out the ECS endpoint wrongly. |
-
 ## Case Management side (usually no code change)
 
 Case Management should already expose `AUTH_SHARED_SECRET__CASE_INTAKE` and `Auth__CaseIntakeClientId` (default

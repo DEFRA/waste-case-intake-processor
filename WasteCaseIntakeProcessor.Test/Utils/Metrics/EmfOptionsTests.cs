@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using WasteCaseIntakeProcessor.Utils.Metrics;
 
 namespace WasteCaseIntakeProcessor.Test.Utils.Metrics;
@@ -36,5 +37,20 @@ public class EmfOptionsTests
         Assert.Equal(WasteCaseIntakeProcessor.Utils.Metrics.Metrics.MeterName, options.EffectiveNamespace);
         Assert.True(options.HasValidNamespace);
         Assert.Null(new EmfOptions { Environment = "Agent" }.EffectiveNamespace);
+    }
+
+    [Fact]
+    public void Shipped_settings_switch_metrics_on_when_deployed_and_off_in_development()
+    {
+        Assert.True(Bind("appsettings.json").Enabled);
+        Assert.False(Bind("appsettings.json", "appsettings.Development.json").Enabled);
+    }
+
+    private static EmfOptions Bind(params string[] files)
+    {
+        var builder = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory);
+        foreach (var file in files)
+            builder.AddJsonFile(file, optional: false);
+        return builder.Build().Get<EmfOptions>()!;
     }
 }

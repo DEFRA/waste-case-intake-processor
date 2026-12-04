@@ -5,8 +5,8 @@ using Environments = Amazon.CloudWatch.EMF.Environment.Environments;
 namespace WasteCaseIntakeProcessor.Utils.Metrics;
 
 /// <summary>
-/// CloudWatch embedded metric format settings, read from the root of the configuration. Off unless switched on, so a
-/// missing setting can't affect the live intake.
+/// CloudWatch embedded metric format settings, read from the root of the configuration. Off unless switched on: the
+/// shipped settings switch it on when deployed, where CDP supplies the namespace and routing, and off in Development.
 /// </summary>
 public sealed record EmfOptions
 {

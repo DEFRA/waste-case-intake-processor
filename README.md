@@ -149,11 +149,11 @@ records hold no personal data.
 After each complete, checked extract, the service records `StagingCases`: the cases the run staged, by `CaseType`,
 `State` (the Case Management state a pending case starts in, or `none` for invalid cases) and `Result` (`Pending` or
 `Invalid`). It is a gauge, so a panel should show the latest value, not a sum. Metrics are exported as CloudWatch
-embedded metric format logs only when `AWS_EMF_ENABLED` is `true` with a valid `AWS_EMF_NAMESPACE`; with metrics
-switched on but no valid namespace, the service logs an error and runs without them. Only listed dimensions with plain
-code values are exported. Export is best effort: metrics pending when the process exits may be lost. To see the
-documents locally, set `AWS_EMF_ENABLED=true` and `AWS_EMF_ENVIRONMENT=Local`, which writes them to standard output.
-See [docs/cdp-app-config.md](docs/cdp-app-config.md) for CDP.
+embedded metric format logs when `AWS_EMF_ENABLED` is `true` with a valid `AWS_EMF_NAMESPACE`: on when deployed, where
+CDP supplies the namespace, and off in Development. With metrics on but no valid namespace, the service logs an error
+and runs without them. Only listed dimensions with plain code values are exported. Export is best effort: metrics
+pending when the process exits may be lost. To see the documents locally, set `AWS_EMF_ENABLED=true` and
+`AWS_EMF_ENVIRONMENT=Local`, which writes them to standard output.
 
 ### Calling the API with Bruno
 
