@@ -29,6 +29,7 @@ public class StagingMetricsTests
 
         metrics.RecordStagedCases(
             "CSoC",
+            ["SUBMITTED", "ACCEPTED", "CANCELLED"],
             new StagedRunCounts
             {
                 Cases = 13,
@@ -64,11 +65,12 @@ public class StagingMetricsTests
     }
 
     [Fact]
-    public void RecordStagedCases_with_no_invalid_cases_records_zero_invalid()
+    public void RecordStagedCases_records_zero_for_a_known_state_and_for_invalid_when_the_run_has_none()
     {
         using var provider = new ServiceCollection().AddMetrics().BuildServiceProvider();
         var metrics = new StagingMetrics(provider.GetRequiredService<IMeterFactory>());
         var invalid = new List<int>();
+        var pending = new List<(string, int)>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
@@ -78,14 +80,18 @@ public class StagingMetricsTests
         listener.SetMeasurementEventCallback<int>(
             (_, value, tags, _) =>
             {
-                if (tags.ToArray().Any(tag => tag is { Key: "Result", Value: "Invalid" }))
+                var all = tags.ToArray();
+                if (all.Any(tag => tag is { Key: "Result", Value: "Invalid" }))
                     invalid.Add(value);
+                else
+                    pending.Add(((string)all.Single(tag => tag.Key == "State").Value!, value));
             }
         );
         listener.Start();
 
         metrics.RecordStagedCases(
             "CSoC",
+            ["SUBMITTED", "ACCEPTED", "CANCELLED"],
             new StagedRunCounts
             {
                 Cases = 1,
@@ -97,5 +103,9 @@ public class StagingMetricsTests
         );
 
         Assert.Equal([0], invalid);
+        Assert.Equal(
+            [("ACCEPTED", 0), ("CANCELLED", 0), ("SUBMITTED", 1)],
+            pending.OrderBy(p => p.Item1, StringComparer.Ordinal)
+        );
     }
 }

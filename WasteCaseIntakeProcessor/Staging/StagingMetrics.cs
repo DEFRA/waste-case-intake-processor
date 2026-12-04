@@ -6,10 +6,10 @@ namespace WasteCaseIntakeProcessor.Staging;
 public interface IStagingMetrics
 {
     /// <summary>
-    /// Records the cases a complete extract staged: pending cases per state they start in, and invalid cases (state
-    /// <c>none</c>). A gauge: the latest value counts, not a sum over runs.
+    /// Records the cases a complete extract staged: pending cases per state they start in, 0 for a known state with none,
+    /// and invalid cases (state <c>none</c>). A gauge: the latest value counts, not a sum over runs.
     /// </summary>
-    void RecordStagedCases(string caseType, StagedRunCounts counts);
+    void RecordStagedCases(string caseType, IReadOnlyCollection<string> states, StagedRunCounts counts);
 }
 
 public sealed class StagingMetrics : IStagingMetrics
@@ -27,10 +27,10 @@ public sealed class StagingMetrics : IStagingMetrics
         );
     }
 
-    public void RecordStagedCases(string caseType, StagedRunCounts counts)
+    public void RecordStagedCases(string caseType, IReadOnlyCollection<string> states, StagedRunCounts counts)
     {
-        foreach (var (state, count) in counts.State)
-            Record(caseType, state, nameof(StagedCaseStatus.Pending), count);
+        foreach (var state in states.Union(counts.State.Keys, StringComparer.Ordinal))
+            Record(caseType, state, nameof(StagedCaseStatus.Pending), counts.State.GetValueOrDefault(state));
 
         Record(
             caseType,

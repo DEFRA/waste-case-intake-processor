@@ -28,6 +28,12 @@ public static class CsocCaseIntakeMapper
         ["Cancelled"] = "CANCELLED",
     };
 
+    /// <summary>The Case Management states an imported case can start in.</summary>
+    public static IReadOnlyCollection<string> ImportStates => StatusToState.Values;
+
+    /// <summary>The Case Management state an imported declaration with this status starts in, or null.</summary>
+    public static string? ImportState(string status) => StatusToState.GetValueOrDefault(status);
+
     public static bool IsSubmitted(ComplianceDeclaration declaration) =>
         string.Equals(declaration.Status, SubmittedStatus, StringComparison.Ordinal);
 

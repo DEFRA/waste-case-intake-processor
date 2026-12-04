@@ -135,7 +135,15 @@ public class ExtractBackgroundServiceTests
             _store.Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
         });
         Assert.DoesNotContain(_log.Entries, entry => entry.Level == LogLevel.Warning);
-        _metrics.Received(1).RecordStagedCases("CSoC", check.Staged);
+        _metrics
+            .Received(1)
+            .RecordStagedCases(
+                "CSoC",
+                Arg.Is<IReadOnlyCollection<string>>(states =>
+                    states.Order(StringComparer.Ordinal).SequenceEqual(new[] { "ACCEPTED", "CANCELLED", "SUBMITTED" })
+                ),
+                check.Staged
+            );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -150,7 +158,7 @@ public class ExtractBackgroundServiceTests
         await Eventually.True(FinishWasCalled, "the run to be recorded");
         await _check.DidNotReceiveWithAnyArgs().Check(default!, default!, TestContext.Current.CancellationToken);
         await _store.DidNotReceiveWithAnyArgs().SaveCheck(default!, default!, TestContext.Current.CancellationToken);
-        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!);
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -211,7 +219,7 @@ public class ExtractBackgroundServiceTests
                 Arg.Any<CancellationToken>()
             );
         Assert.Contains("failed at check", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
-        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!);
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 

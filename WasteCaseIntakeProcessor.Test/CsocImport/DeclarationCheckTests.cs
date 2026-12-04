@@ -24,7 +24,9 @@ public class DeclarationCheckTests
                     _wasteObligationsTotals.GetValueOrDefault(Key(call.Arg<ComplianceDeclarationSearch>()))
                 )
             );
-        _cases.CountRun("CSoC", RunId, Arg.Any<CancellationToken>()).Returns(Staged(cases: 10));
+        _cases
+            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
         _cases
             .InvalidIds("CSoC", DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
             .Returns(new Dictionary<string, StagedIdList>());
@@ -67,6 +69,9 @@ public class DeclarationCheckTests
                 ("obligationYear", "2026", 6, 6),
                 ("obligationYear", "other", 0, 0),
                 ("staged", "cases", 10, 10),
+                ("state", "SUBMITTED", 6, 6),
+                ("state", "ACCEPTED", 3, 3),
+                ("state", "CANCELLED", 1, 1),
             ],
             check.Rows.Select(row => (row.Dimension, row.Value, row.Expected, row.Actual))
         );
@@ -122,13 +127,57 @@ public class DeclarationCheckTests
     [Fact]
     public async Task Check_when_the_run_staged_fewer_cases_than_it_read_flags_the_staged_row()
     {
-        _cases.CountRun("CSoC", RunId, Arg.Any<CancellationToken>()).Returns(Staged(cases: 9));
+        _cases
+            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 9, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
 
         var check = await Check(Read());
 
         var staged = Assert.Single(check.Rows, row => row.Dimension == "staged");
         Assert.Equal(("cases", 10, 9, false), (staged.Value, staged.Expected, staged.Actual, staged.Match));
         Assert.False(check.AllMatch);
+    }
+
+    [Fact]
+    public async Task Check_compares_pending_cases_per_state_with_the_declarations_read_less_the_invalid_ones()
+    {
+        var read = Read() with
+        {
+            Tallies = Tallies(
+                status: [("Submitted", 6), ("Accepted", 3), ("Cancelled", 1)],
+                registrationType: [("DirectProducer", 7), ("ComplianceScheme", 3)],
+                country: [("GB-ENG", 8), ("GB-WLS", 1), ("missing", 1)],
+                obligationYear: [("2025", 4), ("2026", 6)],
+                invalidStatus: [("Accepted", 1)]
+            ),
+        };
+        _cases
+            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 2), ("CANCELLED", 1)));
+
+        var matching = await Check(read);
+
+        Assert.Equal(
+            [("SUBMITTED", 6, 6, true), ("ACCEPTED", 2, 2, true), ("CANCELLED", 1, 1, true)],
+            matching
+                .Rows.Where(row => row.Dimension == "state")
+                .Select(row => (row.Value, row.Expected, row.Actual, row.Match))
+        );
+
+        // A declaration read as Submitted staged in the wrong state.
+        _cases
+            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 10, ("SUBMITTED", 5), ("ACCEPTED", 3), ("CANCELLED", 1)));
+
+        var wrong = await Check(read);
+
+        Assert.False(wrong.AllMatch);
+        Assert.Equal(
+            [("SUBMITTED", 6, 5), ("ACCEPTED", 2, 3)],
+            wrong
+                .Rows.Where(row => row.Dimension == "state" && !row.Match)
+                .Select(row => (row.Value, row.Expected, row.Actual))
+        );
     }
 
     [Fact]
@@ -223,10 +272,12 @@ public class DeclarationCheckTests
         (string, int)[] status,
         (string, int)[] registrationType,
         (string, int)[] country,
-        (string, int)[] obligationYear
+        (string, int)[] obligationYear,
+        (string, int)[]? invalidStatus = null
     ) =>
         new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal)
         {
+            ["invalidStatus"] = Counts(invalidStatus ?? []),
             ["status"] = Counts(status),
             ["registrationType"] = Counts(registrationType),
             ["country"] = Counts(country),
@@ -237,12 +288,12 @@ public class DeclarationCheckTests
     private static Dictionary<string, int> Counts((string Value, int Count)[] counts) =>
         counts.ToDictionary(count => count.Value, count => count.Count, StringComparer.Ordinal);
 
-    private static StagedRunCounts Staged(int cases) =>
+    private static StagedRunCounts Staged(int cases, params (string Value, int Count)[] states) =>
         new()
         {
             Cases = cases,
             Status = new Dictionary<string, int> { ["Pending"] = cases },
-            State = new Dictionary<string, int>(),
+            State = Counts(states),
             InvalidReason = new Dictionary<string, int>(),
             Nation = new Dictionary<string, int>(),
         };

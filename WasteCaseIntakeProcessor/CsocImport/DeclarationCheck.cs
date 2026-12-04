@@ -17,7 +17,8 @@ public interface IDeclarationCheck
 /// Asks Waste Obligations for its totals (page size 1) with each filter it supports, one at a time: each status,
 /// registration type and country, and each obligation year the run read. Each dimension also gets an <c>other</c> row:
 /// the total less the filtered totals, against the run's missing and unknown values. Waste Obligations can't filter by
-/// regulator, so regulators are only counted on the run.
+/// regulator, so regulators are only counted on the run. Then the cases staged against the declarations read, in total
+/// and per state.
 /// </summary>
 public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCaseStore cases) : IDeclarationCheck
 {
@@ -112,6 +113,7 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
 
         var staged = await cases.CountRun(CsocCaseIntakeMapper.CaseType, runId, cancellationToken);
         rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched, staged.Cases));
+        rows.AddRange(StateRows(tallies, staged));
 
         return new StagingCheck
         {
@@ -148,6 +150,29 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
                 read.GetValueOrDefault(DeclarationTallies.Missing) + read.GetValueOrDefault(DeclarationTallies.Unknown)
             )
         );
+    }
+
+    // Per status: the pending cases staged in its state against the declarations read with it, less those that can't
+    // become a case.
+    private static IEnumerable<StagingCheckRow> StateRows(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies,
+        StagedRunCounts staged
+    )
+    {
+        var read = tallies.GetValueOrDefault(DeclarationTallies.Status) ?? new Dictionary<string, int>();
+        var invalid = tallies.GetValueOrDefault(DeclarationTallies.InvalidStatus) ?? new Dictionary<string, int>();
+        foreach (var status in Enum.GetNames<ComplianceDeclarationStatus>())
+        {
+            var state =
+                CsocCaseIntakeMapper.ImportState(status)
+                ?? throw new InvalidOperationException($"No Case Management state for status {status}.");
+            yield return StagingCheckRow.Of(
+                "state",
+                state,
+                read.GetValueOrDefault(status) - invalid.GetValueOrDefault(status),
+                staged.State.GetValueOrDefault(state)
+            );
+        }
     }
 
     private static IEnumerable<int> YearsRead(IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies) =>

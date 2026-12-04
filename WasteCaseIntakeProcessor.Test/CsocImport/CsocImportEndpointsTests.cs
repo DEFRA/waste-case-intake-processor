@@ -103,8 +103,9 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         Assert.Equal(2, tallies.GetProperty("country").GetProperty("missing").GetInt32());
         var check = run.GetProperty("check");
         Assert.True(check.GetProperty("allMatch").GetBoolean());
-        // total; 3 statuses, 2 types and 4 countries with an "other" row each; no years read, so only "other"; staged.
-        Assert.Equal(15, check.GetProperty("rows").GetArrayLength());
+        // total; 3 statuses, 2 types and 4 countries with an "other" row each; no years read, so only "other"; staged;
+        // a row per state.
+        Assert.Equal(18, check.GetProperty("rows").GetArrayLength());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("state").GetProperty("SUBMITTED").GetInt32());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("nation").GetProperty("ENGLAND").GetInt32());
         Assert.Empty(check.GetProperty("invalidIds").EnumerateObject());

@@ -145,6 +145,8 @@ public sealed class DeclarationExtractor(
             tallies.Add(declaration);
 
             var stagedCase = DeclarationCase.For(declaration, runId);
+            if (stagedCase.Status == StagedCaseStatus.Invalid)
+                tallies.AddInvalid(declaration);
             var outcome = await cases.Upsert(stagedCase, cancellationToken);
 
             // Older: a newer version is staged, nothing was written; not counted.

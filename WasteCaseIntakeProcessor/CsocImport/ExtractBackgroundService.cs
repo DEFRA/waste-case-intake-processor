@@ -77,7 +77,11 @@ public sealed class ExtractBackgroundService(
                 if (check is not null)
                     scope
                         .ServiceProvider.GetRequiredService<IStagingMetrics>()
-                        .RecordStagedCases(CsocCaseIntakeMapper.CaseType, check.Staged);
+                        .RecordStagedCases(
+                            CsocCaseIntakeMapper.CaseType,
+                            CsocCaseIntakeMapper.ImportStates,
+                            check.Staged
+                        );
             }
         }
         catch (Exception exception) when (exception is StagingRunLostException || lease.Lost)

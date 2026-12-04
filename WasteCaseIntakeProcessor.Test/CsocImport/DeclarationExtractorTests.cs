@@ -114,6 +114,8 @@ public class DeclarationExtractorTests
         Assert.Equal(2, tallies["regulator"]["Environment Agency"]);
         Assert.Equal(1, tallies["regulator"]["missing"]);
         Assert.Equal(3, tallies["obligationYear"].Values.Sum());
+        Assert.Equal(1, Assert.Single(tallies["invalidStatus"], count => count.Key == "Cancelled").Value);
+        Assert.Single(tallies["invalidStatus"]);
     }
 
     [Fact]

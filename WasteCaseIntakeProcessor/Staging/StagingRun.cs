@@ -127,7 +127,8 @@ public sealed record ExtractCounts
 
     /// <summary>
     /// The records read, counted per dimension and value (for CSoC: status, obligation year, registration type, country
-    /// and regulator), to check against the source's own totals. Values are bounded, never free text.
+    /// and regulator, and the status of those that can't become a case), to check against the source's own totals and the
+    /// cases staged. Values are bounded, never free text.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? Tallies { get; init; }
 }

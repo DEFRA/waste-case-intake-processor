@@ -16,6 +16,7 @@ public sealed class DeclarationTallies
     public const string RegistrationType = "registrationType";
     public const string Country = "country";
     public const string Regulator = "regulator";
+    public const string InvalidStatus = "invalidStatus";
 
     public const string Missing = "missing";
     public const string Unknown = "unknown";
@@ -31,6 +32,7 @@ public sealed class DeclarationTallies
         [RegistrationType] = new(StringComparer.Ordinal),
         [Country] = new(StringComparer.Ordinal),
         [Regulator] = new(StringComparer.Ordinal),
+        [InvalidStatus] = new(StringComparer.Ordinal),
     };
 
     public void Add(ComplianceDeclaration declaration)
@@ -47,6 +49,13 @@ public sealed class DeclarationTallies
                 : CsocCaseIntakeMapper.KnownRegulator(organisation.Regulator) ?? Unknown
         );
     }
+
+    /// <summary>
+    /// Counts a declaration that can't become a case by its status, so the check can expect the pending cases per state
+    /// to be those read less these.
+    /// </summary>
+    public void AddInvalid(ComplianceDeclaration declaration) =>
+        Count(InvalidStatus, OneOf(declaration.Status, s_statuses));
 
     /// <summary>A copy of the counts so far, per dimension and value.</summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> Snapshot() =>
