@@ -222,6 +222,9 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
                 { "inserted", 200 },
                 { "updated", 30 },
                 { "unchanged", 10 },
+                { "pending", 0 },
+                { "invalid", 0 },
+                { "deletedInSource", BsonNull.Value },
                 { "stoppedAtPageLimit", false },
             },
             document["extract"].AsBsonDocument

@@ -32,36 +32,9 @@ public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObli
         using var response = await client.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
 
-        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken);
-        var page =
-            document.Deserialize<ComplianceDeclarationsPage>(s_jsonOptions)
+        return await response.Content.ReadFromJsonAsync<ComplianceDeclarationsPage>(s_jsonOptions, cancellationToken)
             ?? throw new JsonException("Compliance declarations response is missing.");
-
-        // Copies of each declaration's element, as received, so they outlive the document.
-        return page with
-        {
-            ReceivedJson =
-            [
-                .. DeclarationsElement(document.RootElement)
-                    .EnumerateArray()
-                    .Select(declaration => declaration.Clone()),
-            ],
-        };
     }
-
-    // The array the typed page was read from: the serializer matches names case-insensitively, and the last of
-    // repeated properties wins.
-    private static JsonElement DeclarationsElement(JsonElement root) =>
-        root.EnumerateObject()
-            .Last(property =>
-                string.Equals(
-                    property.Name,
-                    nameof(ComplianceDeclarationsPage.ComplianceDeclarations),
-                    StringComparison.OrdinalIgnoreCase
-                )
-            )
-            .Value;
 
     public async Task<ComplianceDeclaration?> ReadDeclarationAsync(
         Guid organisationId,

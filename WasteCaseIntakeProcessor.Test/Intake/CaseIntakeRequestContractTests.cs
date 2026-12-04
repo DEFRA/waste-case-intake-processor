@@ -39,6 +39,40 @@ public class CaseIntakeRequestContractTests
         Assert.True(root.TryGetProperty("displayData", out var displayData));
         Assert.Equal(JsonValueKind.Object, displayData.GetProperty("organisationName").ValueKind);
 
+        Assert.False(root.TryGetProperty("initialState", out _));
+        Assert.False(root.TryGetProperty("createdAt", out _));
+        AssertRequiredFields(root);
+    }
+
+    [Fact]
+    public void Import_request_adds_the_bulk_load_fields_under_case_management_names()
+    {
+        var declaration = new ComplianceDeclaration(
+            Id: "65f1f6570bb08052a8a27b01",
+            Version: 3,
+            Created: new DateTimeOffset(2025, 11, 3, 9, 15, 0, TimeSpan.FromHours(1)),
+            Status: "Accepted",
+            Organisation: new DeclarationOrganisation(
+                Id: Guid.NewGuid(),
+                RegistrationType: "DirectProducer",
+                Regulator: "Environment Agency",
+                Name: "Acme Packaging Ltd"
+            )
+        );
+
+        var intake = CsocCaseIntakeMapper.MapForImport(declaration);
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(intake, s_jsonOptions));
+        var root = json.RootElement;
+
+        Assert.Equal("ACCEPTED", root.GetProperty("initialState").GetString());
+        Assert.Equal("2025-11-03T09:15:00+01:00", root.GetProperty("createdAt").GetString());
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, root.GetProperty("source").GetString());
+        Assert.Equal("csoc.case.concluded", root.GetProperty("completionEvent").GetProperty("eventType").GetString());
+        AssertRequiredFields(root);
+    }
+
+    private static void AssertRequiredFields(JsonElement root)
+    {
         var requiredFieldsPath = Path.Combine(AppContext.BaseDirectory, "case-submit-required-fields.json");
         var requiredFields = JsonSerializer.Deserialize<string[]>(File.ReadAllText(requiredFieldsPath));
 

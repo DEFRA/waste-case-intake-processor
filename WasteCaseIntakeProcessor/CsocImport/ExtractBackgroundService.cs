@@ -50,7 +50,7 @@ public sealed class ExtractBackgroundService(
                 await heartbeat;
             }
 
-            var incomplete = IncompleteReason(counts);
+            var incomplete = DeclarationExtractor.IncompleteReason(counts);
             var status = incomplete is null ? StagingRunStatus.Succeeded : StagingRunStatus.Incomplete;
             if (await Record(scope, run, status, counts, error: null))
                 LogFinished(run, counts, incomplete, duration.ElapsedMilliseconds);
@@ -175,25 +175,13 @@ public sealed class ExtractBackgroundService(
         }
     }
 
-    // Why the run may have missed declarations, or null if it didn't.
-    private static string? IncompleteReason(ExtractCounts counts) =>
-        counts switch
-        {
-            { StoppedAtPageLimit: true } => "Waste Obligations kept returning full pages past its total",
-            { TotalAtEnd: null } => "Waste Obligations' total at the end could not be read",
-            _ when counts.TotalAtEnd != counts.TotalAtStart => "Waste Obligations' total changed during the run",
-            _ when counts.Fetched != counts.TotalAtEnd =>
-                $"the run read {counts.Fetched} declarations, but Waste Obligations has {counts.TotalAtEnd}",
-            _ => null,
-        };
-
     private void LogFinished(ExtractRun run, ExtractCounts counts, string? incomplete, long durationMs)
     {
         if (incomplete is not null)
         {
             if (logger.IsEnabled(LogLevel.Warning))
                 logger.LogWarning(
-                    "CSoC extract run {RunId} started by {StartedBy} is incomplete ({Reason}): Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms",
+                    "CSoC extract run {RunId} started by {StartedBy} is incomplete ({Reason}): Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {Pending} pending, {Invalid} invalid; {DurationMs} ms",
                     run.RunId,
                     run.StartedBy,
                     incomplete,
@@ -204,12 +192,14 @@ public sealed class ExtractBackgroundService(
                     counts.Inserted,
                     counts.Updated,
                     counts.Unchanged,
+                    counts.Pending,
+                    counts.Invalid,
                     durationMs
                 );
         }
         else if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation(
-                "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {DurationMs} ms",
+                "CSoC extract run {RunId} started by {StartedBy} finished: Waste Obligations total {TotalAtStart} at start, {TotalAtEnd} at end, fetched {Fetched} in {Pages} pages; staged {Inserted} inserted, {Updated} updated, {Unchanged} unchanged; {Pending} pending, {Invalid} invalid, {DeletedInSource} no longer in Waste Obligations; {DurationMs} ms",
                 run.RunId,
                 run.StartedBy,
                 counts.TotalAtStart,
@@ -219,6 +209,9 @@ public sealed class ExtractBackgroundService(
                 counts.Inserted,
                 counts.Updated,
                 counts.Unchanged,
+                counts.Pending,
+                counts.Invalid,
+                counts.DeletedInSource,
                 durationMs
             );
     }

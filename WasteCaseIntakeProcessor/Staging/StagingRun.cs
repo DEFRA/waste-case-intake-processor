@@ -68,7 +68,7 @@ public static class StagingRunKind
     public const string Extract = "extract";
 }
 
-/// <summary>What an extract run read and staged.</summary>
+/// <summary>What an extract run read and staged. Inserted, updated, unchanged, pending and invalid count cases.</summary>
 public sealed record ExtractCounts
 {
     /// <summary>The source system's total when the run started.</summary>
@@ -86,6 +86,18 @@ public sealed record ExtractCounts
     public int Updated { get; init; }
 
     public int Unchanged { get; init; }
+
+    /// <summary>Cases the run worked out as ready to be created.</summary>
+    public int Pending { get; init; }
+
+    /// <summary>Cases the run worked out as unable to be created.</summary>
+    public int Invalid { get; init; }
+
+    /// <summary>
+    /// After a complete read: staged cases the run didn't see, as the source no longer has their records; null if the
+    /// read wasn't complete.
+    /// </summary>
+    public int? DeletedInSource { get; init; }
 
     /// <summary>The source kept returning full pages well past its total, so the read stopped.</summary>
     public bool StoppedAtPageLimit { get; init; }

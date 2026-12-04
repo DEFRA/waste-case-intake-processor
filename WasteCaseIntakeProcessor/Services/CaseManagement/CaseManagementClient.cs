@@ -14,7 +14,8 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
     public const string AuthKeyHeader = "x-cdp-auth-key";
     public const string IdempotentReplayHeader = "X-Idempotent-Replay";
 
-    private static readonly JsonSerializerOptions s_jsonOptions = new()
+    /// <summary>How request bodies are written; the import stages its requests with the same options.</summary>
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
@@ -32,7 +33,7 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
 
         using var message = new HttpRequestMessage(HttpMethod.Post, "cases")
         {
-            Content = JsonContent.Create(request, options: s_jsonOptions),
+            Content = JsonContent.Create(request, options: JsonOptions),
         };
 
         message.Headers.TryAddWithoutValidation(ClientIdHeader, settings.ClientId);
@@ -55,7 +56,7 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
         response.EnsureSuccessStatusCode();
 
         var body =
-            await response.Content.ReadFromJsonAsync<CaseResponseWire>(s_jsonOptions, cancellationToken)
+            await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
             ?? throw new JsonException("Case response is missing.");
 
         var replay =

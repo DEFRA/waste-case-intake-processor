@@ -1,0 +1,118 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+using WasteCaseIntakeProcessor.Utils.Mongo;
+
+namespace WasteCaseIntakeProcessor.Staging;
+
+public interface IStagingCaseStore
+{
+    /// <summary>
+    /// Stages a case worked out by a run: inserts it if new, replaces it in place (as pending or invalid) if its source
+    /// version or anything worked out from it changed, leaves it alone if a newer version is staged, and otherwise only
+    /// records the run that saw it.
+    /// </summary>
+    Task<StagingUpsertOutcome> Upsert(StagedCaseWrite stagedCase, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Marks the case type's pending and invalid cases that the run didn't see as invalid, deleted in the source, and
+    /// returns how many there are. Cases a later step has moved on are left alone.
+    /// </summary>
+    Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The staging collection of expected cases, one document per case type and source id. One run writes at a time, and a
+/// case is never replaced by one worked out from an older version.
+/// </summary>
+public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, ILoggerFactory loggerFactory)
+    : MongoService<StagedCase>(connectionFactory, CollectionName, loggerFactory),
+        IStagingCaseStore
+{
+    public const string CollectionName = "stagingCases";
+
+    private const string RequestElement = "request";
+
+    private static readonly FilterDefinitionBuilder<StagedCase> s_filter = Builders<StagedCase>.Filter;
+    private static readonly UpdateDefinitionBuilder<StagedCase> s_update = Builders<StagedCase>.Update;
+
+    public async Task<StagingUpsertOutcome> Upsert(StagedCaseWrite stagedCase, CancellationToken cancellationToken)
+    {
+        var sameCase =
+            s_filter.Eq(x => x.CaseType, stagedCase.CaseType)
+            & s_filter.Eq(x => x.SourceSystemId, stagedCase.SourceSystemId);
+
+        // The status isn't compared: pending or invalid follows from the reason, and a status a later step set stays.
+        var unchanged = await Collection.UpdateOneAsync(
+            sameCase
+                & s_filter.Eq(x => x.SourceVersion, stagedCase.SourceVersion)
+                & s_filter.Eq(x => x.InvalidReason, stagedCase.InvalidReason)
+                & s_filter.Eq(x => x.State, stagedCase.State)
+                & s_filter.Eq(x => x.DecisionNote, stagedCase.DecisionNote)
+                & Same(RequestElement, stagedCase.Request),
+            s_update.Set(x => x.LastSeenRunId, stagedCase.RunId),
+            cancellationToken: cancellationToken
+        );
+        if (unchanged.MatchedCount == 1)
+            return StagingUpsertOutcome.Unchanged;
+
+        try
+        {
+            // A newer version staged: nothing matches and the insert fails on the unique index.
+            var written = await Collection.UpdateOneAsync(
+                sameCase & s_filter.Lte(x => x.SourceVersion, stagedCase.SourceVersion),
+                s_update
+                    .Set(x => x.SourceVersion, stagedCase.SourceVersion)
+                    .Set(x => x.Status, stagedCase.Status)
+                    .Set(x => x.InvalidReason, stagedCase.InvalidReason)
+                    .Set(x => x.State, stagedCase.State)
+                    .Set(RequestElement, Bson(stagedCase.Request))
+                    .Set(x => x.DecisionNote, stagedCase.DecisionNote)
+                    .Set(x => x.LastSeenRunId, stagedCase.RunId),
+                new UpdateOptions { IsUpsert = true },
+                cancellationToken
+            );
+
+            return written.UpsertedId is null ? StagingUpsertOutcome.Updated : StagingUpsertOutcome.Inserted;
+        }
+        catch (MongoWriteException exception) when (exception.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return StagingUpsertOutcome.Older;
+        }
+    }
+
+    public async Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken)
+    {
+        var result = await Collection.UpdateManyAsync(
+            s_filter.Eq(x => x.CaseType, caseType)
+                & s_filter.Ne(x => x.LastSeenRunId, runId)
+                & s_filter.In(x => x.Status, [StagedCaseStatus.Pending, StagedCaseStatus.Invalid]),
+            s_update
+                .Set(x => x.Status, StagedCaseStatus.Invalid)
+                .Set(x => x.InvalidReason, StagedCase.DeletedInSourceReason)
+                .Set(x => x.State, null)
+                .Set(RequestElement, BsonNull.Value)
+                .Set(x => x.DecisionNote, null),
+            cancellationToken: cancellationToken
+        );
+
+        return (int)result.MatchedCount;
+    }
+
+    // An explicit $eq: a plain equality would render { field: { ... } }, which Mongo reads as an operator expression
+    // when the document's first key starts with '$'.
+    private static BsonDocumentFilterDefinition<StagedCase> Same(string field, BsonDocument? value) =>
+        new(new BsonDocument(field, new BsonDocument("$eq", Bson(value))));
+
+    // A C# null in a BsonDocument field would be written as { _csharpnull: true }; BSON null is what's meant.
+    private static BsonValue Bson(BsonDocument? value) => (BsonValue?)value ?? BsonNull.Value;
+
+    protected override List<CreateIndexModel<StagedCase>> DefineIndexes(
+        IndexKeysDefinitionBuilder<StagedCase> builder
+    ) =>
+        [
+            new(
+                builder.Ascending(x => x.CaseType).Ascending(x => x.SourceSystemId),
+                new CreateIndexOptions { Unique = true, Name = "caseType_sourceSystemId" }
+            ),
+        ];
+}

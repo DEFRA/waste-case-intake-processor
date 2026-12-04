@@ -20,6 +20,9 @@ public class ExtractBackgroundServiceTests
         Inserted = 200,
         Updated = 40,
         Unchanged = 8,
+        Pending = 230,
+        Invalid = 18,
+        DeletedInSource = 2,
     };
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
@@ -61,6 +64,11 @@ public class ExtractBackgroundServiceTests
             StringComparison.Ordinal
         );
         Assert.Contains("staged 200 inserted, 40 updated, 8 unchanged;", summary.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "230 pending, 18 invalid, 2 no longer in Waste Obligations;",
+            summary.Message,
+            StringComparison.Ordinal
+        );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -83,6 +91,7 @@ public class ExtractBackgroundServiceTests
             TotalAtEnd = totalAtEnd,
             StoppedAtPageLimit = stoppedAtPageLimit,
             Fetched = fetched,
+            DeletedInSource = null,
         };
         ExtractReturns(counts);
         using var service = await StartService();
@@ -95,6 +104,9 @@ public class ExtractBackgroundServiceTests
             .Finish("run-1", StagingRunStatus.Incomplete, counts, null, Arg.Any<CancellationToken>());
         var summary = Assert.Single(_log.Entries);
         Assert.Equal(LogLevel.Warning, summary.Level);
+        // An incomplete run doesn't check for deleted declarations, so the line doesn't mention them.
+        Assert.Contains("230 pending, 18 invalid;", summary.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("no longer in Waste Obligations", summary.Message, StringComparison.Ordinal);
         Assert.Contains("incomplete", summary.Message, StringComparison.Ordinal);
         Assert.Contains(reason, summary.Message, StringComparison.Ordinal);
         await service.StopAsync(TestContext.Current.CancellationToken);

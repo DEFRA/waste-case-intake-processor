@@ -1,0 +1,339 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using WasteCaseIntakeProcessor.Staging;
+using WasteCaseIntakeProcessor.Test.TestSupport;
+
+namespace WasteCaseIntakeProcessor.Test.Staging;
+
+public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixture<MongoIntegrationFixture>
+{
+    private const string CaseType = "CSoC";
+    private const string SourceId = "65f1f6570bb08052a8a27b01";
+
+    private readonly TestMongoDbClientFactory _factory = new(
+        mongo.ConnectionString,
+        MongoIntegrationFixture.NewDatabaseName()
+    );
+
+    [Fact]
+    public async Task Upsert_when_case_is_new_inserts_it_with_every_field()
+    {
+        var store = CreateStore();
+
+        var outcome = await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Inserted, outcome);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(BsonType.ObjectId, document["_id"].BsonType);
+        Assert.Equal(CaseType, document["caseType"].AsString);
+        Assert.Equal(SourceId, document["sourceSystemId"].AsString);
+        Assert.Equal(1, document["sourceVersion"].AsInt32);
+        Assert.Equal("Pending", document["status"].AsString);
+        Assert.Equal(BsonNull.Value, document["invalidReason"]);
+        Assert.Equal("ACCEPTED", document["state"].AsString);
+        Assert.Equal(Request("ACCEPTED"), document["request"].AsBsonDocument);
+        Assert.Equal(
+            "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.",
+            document["decisionNote"].AsString
+        );
+        Assert.Equal("run-1", document["lastSeenRunId"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_nothing_changed_only_records_the_run()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        var before = Assert.Single(await RawDocuments());
+
+        var outcome = await store.Upsert(Pending(version: 1, runId: "run-2"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Unchanged, outcome);
+        var after = Assert.Single(await RawDocuments());
+        before["lastSeenRunId"] = "run-2";
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task Upsert_when_the_source_version_changed_replaces_the_case_in_place_as_pending()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        var id = Assert.Single(await RawDocuments())["_id"];
+
+        var outcome = await store.Upsert(
+            Pending(version: 2, runId: "run-2") with
+            {
+                State = "CANCELLED",
+                Request = Request("CANCELLED"),
+            },
+            Token
+        );
+
+        Assert.Equal(StagingUpsertOutcome.Updated, outcome);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(id, document["_id"]);
+        Assert.Equal(2, document["sourceVersion"].AsInt32);
+        Assert.Equal("CANCELLED", document["state"].AsString);
+        Assert.Equal(Request("CANCELLED"), document["request"].AsBsonDocument);
+        Assert.Equal("run-2", document["lastSeenRunId"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_the_same_version_differs_in_what_was_worked_out_replaces_it()
+    {
+        var store = CreateStore();
+        var first = Pending(version: 1, runId: "run-1");
+        await store.Upsert(first, Token);
+
+        var changes = new[]
+        {
+            first with
+            {
+                Request = Request("ACCEPTED").Add("orgId", "another"),
+            },
+            first with
+            {
+                DecisionNote = "Accepted by c@d.test on 2026-02-11T09:00:00Z before this case was imported.",
+            },
+            first with
+            {
+                State = "SUBMITTED",
+                Request = Request("SUBMITTED"),
+                DecisionNote = null,
+            },
+            Invalid(version: 1, runId: "run-1", reason: "missing-created"),
+            Invalid(version: 1, runId: "run-1", reason: "unknown-regulator"),
+        };
+
+        foreach (var change in changes)
+        {
+            Assert.Equal(StagingUpsertOutcome.Updated, await store.Upsert(change, Token));
+            Assert.Equal(StagingUpsertOutcome.Unchanged, await store.Upsert(change, Token));
+        }
+
+        Assert.Equal("unknown-regulator", Assert.Single(await RawDocuments())["invalidReason"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_a_case_becomes_invalid_clears_its_request_and_note_and_back_clears_the_reason()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+
+        var invalid = await store.Upsert(Invalid(version: 2, runId: "run-2", reason: "missing-created"), Token);
+        var invalidDocument = Assert.Single(await RawDocuments());
+        var pending = await store.Upsert(Pending(version: 3, runId: "run-3"), Token);
+        var pendingDocument = Assert.Single(await RawDocuments());
+
+        Assert.Equal(StagingUpsertOutcome.Updated, invalid);
+        Assert.Equal("Invalid", invalidDocument["status"].AsString);
+        Assert.Equal("missing-created", invalidDocument["invalidReason"].AsString);
+        Assert.Equal(BsonNull.Value, invalidDocument["state"]);
+        Assert.Equal(BsonNull.Value, invalidDocument["request"]);
+        Assert.Equal(BsonNull.Value, invalidDocument["decisionNote"]);
+
+        Assert.Equal(StagingUpsertOutcome.Updated, pending);
+        Assert.Equal("Pending", pendingDocument["status"].AsString);
+        Assert.Equal(BsonNull.Value, pendingDocument["invalidReason"]);
+        Assert.Equal(Request("ACCEPTED"), pendingDocument["request"].AsBsonDocument);
+    }
+
+    [Fact]
+    public async Task Upsert_when_an_invalid_case_is_read_again_unchanged_keeps_it_invalid()
+    {
+        var store = CreateStore();
+        await store.Upsert(Invalid(version: 1, runId: "run-1", reason: "unknown-status"), Token);
+
+        var outcome = await store.Upsert(Invalid(version: 1, runId: "run-2", reason: "unknown-status"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Unchanged, outcome);
+        Assert.Equal("Invalid", Assert.Single(await RawDocuments())["status"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_unchanged_leaves_a_status_set_after_staging_alone_and_a_change_makes_it_pending()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        // As a later step (loading into Case Management) would record its result.
+        await Collection()
+            .UpdateOneAsync(
+                new BsonDocument("sourceSystemId", SourceId),
+                new BsonDocument("$set", new BsonDocument("status", "Created")),
+                cancellationToken: Token
+            );
+
+        var unchanged = await store.Upsert(Pending(version: 1, runId: "run-2"), Token);
+        var statusAfterUnchanged = Assert.Single(await RawDocuments())["status"].AsString;
+        var updated = await store.Upsert(Pending(version: 2, runId: "run-3"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Unchanged, unchanged);
+        Assert.Equal("Created", statusAfterUnchanged);
+        Assert.Equal(StagingUpsertOutcome.Updated, updated);
+        Assert.Equal("Pending", Assert.Single(await RawDocuments())["status"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_a_newer_version_is_staged_writes_nothing_and_says_so()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 2, runId: "run-2"), Token);
+        var before = Assert.Single(await RawDocuments());
+
+        var outcome = await store.Upsert(Invalid(version: 1, runId: "run-1", reason: "missing-status"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Older, outcome);
+        Assert.Equal(before, Assert.Single(await RawDocuments()));
+    }
+
+    [Fact]
+    public async Task Upsert_when_same_source_id_under_another_case_type_keeps_both()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+
+        var outcome = await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        Assert.Equal(StagingUpsertOutcome.Inserted, outcome);
+        Assert.Equal(2, (await RawDocuments()).Count);
+    }
+
+    [Fact]
+    public async Task MarkNotSeen_marks_only_the_case_types_unloaded_cases_the_run_did_not_see()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "seen" }, Token);
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "gone-pending" }, Token);
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+            {
+                SourceSystemId = "gone-invalid",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "gone-loaded" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+        await Collection()
+            .UpdateOneAsync(
+                new BsonDocument("sourceSystemId", "gone-loaded"),
+                new BsonDocument("$set", new BsonDocument("status", "Created")),
+                cancellationToken: Token
+            );
+
+        var marked = await store.MarkNotSeen(CaseType, "run-2", Token);
+
+        Assert.Equal(2, marked);
+        var documents = (await RawDocuments()).ToDictionary(document => document["sourceSystemId"].AsString);
+        foreach (var gone in new[] { "gone-pending", "gone-invalid" })
+        {
+            Assert.Equal("Invalid", documents[gone]["status"].AsString);
+            Assert.Equal(StagedCase.DeletedInSourceReason, documents[gone]["invalidReason"].AsString);
+            Assert.Equal(BsonNull.Value, documents[gone]["state"]);
+            Assert.Equal(BsonNull.Value, documents[gone]["request"]);
+            Assert.Equal(BsonNull.Value, documents[gone]["decisionNote"]);
+        }
+        Assert.Equal("deleted-in-source", StagedCase.DeletedInSourceReason);
+        Assert.Equal("Pending", documents["seen"]["status"].AsString);
+        Assert.Equal("Created", documents["gone-loaded"]["status"].AsString);
+        Assert.Equal("Pending", documents["other"]["status"].AsString);
+    }
+
+    [Fact]
+    public async Task MarkNotSeen_counts_a_case_already_marked_again()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        await store.MarkNotSeen(CaseType, "run-2", Token);
+
+        var marked = await store.MarkNotSeen(CaseType, "run-3", Token);
+
+        Assert.Equal(1, marked);
+    }
+
+    [Fact]
+    public async Task Upsert_when_a_case_marked_deleted_is_read_again_makes_it_pending()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        await store.MarkNotSeen(CaseType, "run-2", Token);
+
+        var outcome = await store.Upsert(Pending(version: 1, runId: "run-3"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Updated, outcome);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Pending", document["status"].AsString);
+        Assert.Equal(BsonNull.Value, document["invalidReason"]);
+        Assert.Equal(Request("ACCEPTED"), document["request"].AsBsonDocument);
+    }
+
+    [Fact]
+    public async Task Store_creates_a_unique_index_on_case_type_and_source_id()
+    {
+        CreateStore();
+
+        var indexes = await (await Collection().Indexes.ListAsync(Token)).ToListAsync(Token);
+
+        var index = Assert.Single(indexes, i => i["key"].AsBsonDocument.Contains("sourceSystemId"));
+        Assert.Equal(new BsonDocument { { "caseType", 1 }, { "sourceSystemId", 1 } }, index["key"].AsBsonDocument);
+        Assert.True(index["unique"].AsBoolean);
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private StagingCaseStore CreateStore() => new(_factory, NullLoggerFactory.Instance);
+
+    private IMongoCollection<BsonDocument> Collection() =>
+        _factory.GetCollection<BsonDocument>(StagingCaseStore.CollectionName);
+
+    private async Task<List<BsonDocument>> RawDocuments() =>
+        await Collection().Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(Token);
+
+    private static StagedCaseWrite Pending(int version, string runId) =>
+        new(
+            CaseType,
+            SourceId,
+            version,
+            InvalidReason: null,
+            State: "ACCEPTED",
+            Request: Request("ACCEPTED"),
+            DecisionNote: "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.",
+            RunId: runId
+        );
+
+    private static StagedCaseWrite Invalid(int version, string runId, string reason) =>
+        new(
+            CaseType,
+            SourceId,
+            version,
+            InvalidReason: reason,
+            State: null,
+            Request: null,
+            DecisionNote: null,
+            RunId: runId
+        );
+
+    private static BsonDocument Request(string state) =>
+        new()
+        {
+            { "caseType", CaseType },
+            { "sourceSystemId", SourceId },
+            { "nation", "ENGLAND" },
+            { "initialState", state },
+            { "createdAt", "2025-11-03T09:15:00+00:00" },
+        };
+}

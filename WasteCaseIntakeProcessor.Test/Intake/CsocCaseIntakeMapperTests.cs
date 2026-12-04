@@ -148,4 +148,96 @@ public class CsocCaseIntakeMapperTests
         Assert.Equal("COMPLIANCE_SCHEME", intake.ProducerType);
         Assert.Equal("Scheme Operator Ltd", intake.DisplayData["organisationName"].Value);
     }
+
+    [Theory]
+    [InlineData("Submitted", "SUBMITTED")]
+    [InlineData("Accepted", "ACCEPTED")]
+    [InlineData("Cancelled", "CANCELLED")]
+    public void MapForImport_starts_the_case_in_the_state_of_its_status(string status, string expected)
+    {
+        var intake = CsocCaseIntakeMapper.MapForImport(ImportDeclaration(status));
+
+        Assert.Equal(expected, intake.InitialState);
+    }
+
+    [Fact]
+    public void MapForImport_keeps_created_with_its_offset()
+    {
+        var created = DateTimeOffset.Parse("2025-11-03T09:15:00+01:00", CultureInfo.InvariantCulture);
+
+        var intake = CsocCaseIntakeMapper.MapForImport(ImportDeclaration("Accepted", created));
+
+        Assert.Equal(created, intake.CreatedAt);
+        Assert.Equal(TimeSpan.FromHours(1), intake.CreatedAt?.Offset);
+    }
+
+    [Fact]
+    public void MapForImport_maps_every_other_field_as_live_intake_does()
+    {
+        var declaration = ImportDeclaration("Cancelled");
+
+        var live = CsocCaseIntakeMapper.Map(declaration);
+        var import = CsocCaseIntakeMapper.MapForImport(declaration);
+
+        Assert.Equal(live.CaseType, import.CaseType);
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, import.Source);
+        Assert.Equal(live.SourceSystemId, import.SourceSystemId);
+        Assert.Equal(live.Nation, import.Nation);
+        Assert.Equal(live.OrgId, import.OrgId);
+        Assert.Equal(live.ProducerType, import.ProducerType);
+        Assert.Equal(live.DisplayData, import.DisplayData);
+        Assert.Equal(live.CompletionEvent.EventType, import.CompletionEvent.EventType);
+        Assert.Equal(live.CompletionEvent.Payload.GetRawText(), import.CompletionEvent.Payload.GetRawText());
+    }
+
+    [Fact]
+    public void Map_for_live_intake_sets_no_bulk_load_fields()
+    {
+        var intake = CsocCaseIntakeMapper.Map(ImportDeclaration("Submitted"));
+
+        Assert.Null(intake.InitialState);
+        Assert.Null(intake.CreatedAt);
+        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, intake.Source);
+    }
+
+    [Theory]
+    [InlineData(null, "missing-status")]
+    [InlineData("", "unknown-status")]
+    [InlineData("submitted", "unknown-status")]
+    [InlineData("Unsubmitted", "unknown-status")]
+    public void MapForImport_when_status_missing_or_unknown_throws_with_its_reason(string? status, string reason)
+    {
+        var exception = Assert.Throws<IntakeEventProcessingException>(() =>
+            CsocCaseIntakeMapper.MapForImport(ImportDeclaration(status))
+        );
+
+        Assert.Equal(reason, exception.Reason);
+    }
+
+    [Fact]
+    public void MapForImport_when_created_missing_throws_with_its_reason()
+    {
+        var declaration = ImportDeclaration("Accepted") with { Created = null };
+
+        var exception = Assert.Throws<IntakeEventProcessingException>(() =>
+            CsocCaseIntakeMapper.MapForImport(declaration)
+        );
+
+        Assert.Equal("missing-created", exception.Reason);
+    }
+
+    private static ComplianceDeclaration ImportDeclaration(string? status, DateTimeOffset? created = null) =>
+        new(
+            Id: "65f1f6570bb08052a8a27b03",
+            Version: 2,
+            Created: created ?? DateTimeOffset.Parse("2025-11-03T09:15:00+00:00", CultureInfo.InvariantCulture),
+            Status: status,
+            ObligationCoveragePercentage: 87.3m,
+            Organisation: new DeclarationOrganisation(
+                Id: Guid.Parse("5dbef606-3611-42f4-b39f-cad828badc12"),
+                RegistrationType: "DirectProducer",
+                Regulator: "Environment Agency",
+                Name: "Acme Packaging Ltd"
+            )
+        );
 }

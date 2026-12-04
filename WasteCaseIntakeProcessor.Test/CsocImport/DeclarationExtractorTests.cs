@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using MongoDB.Bson;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using WasteCaseIntakeProcessor.CsocImport;
@@ -14,7 +13,7 @@ public class DeclarationExtractorTests
     private const string RunId = "run-1";
 
     private readonly IWasteObligationsClient _client = Substitute.For<IWasteObligationsClient>();
-    private readonly IStagingSourceRecordStore _staging = Substitute.For<IStagingSourceRecordStore>();
+    private readonly IStagingCaseStore _cases = Substitute.For<IStagingCaseStore>();
     private readonly IStagingRunStore _runs = Substitute.For<IStagingRunStore>();
     private readonly LogCapture<DeclarationExtractor> _log = new();
     private readonly List<ExtractCounts> _progress = [];
@@ -23,23 +22,14 @@ public class DeclarationExtractorTests
 
     public DeclarationExtractorTests()
     {
-        _staging
-            .Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>())
-            .Returns(StagingUpsertOutcome.Inserted);
+        _cases.Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>()).Returns(StagingUpsertOutcome.Inserted);
         _runs.RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
     [Fact]
-    public async Task Extract_stages_each_declaration_as_received_under_the_csoc_case_type()
+    public async Task Extract_stages_the_case_each_declaration_becomes_under_the_run()
     {
-        Respond(
-            Declarations.Of(
-                total: 2,
-                page: 1,
-                """{ "id": "aaa", "version": 3, "status": "Accepted", "obligationStatus": "Met", "audit": [{ "action": "Accepted" }] }""",
-                """{ "status": "Submitted", "version": 1, "id": "bbb" }"""
-            )
-        );
+        Respond(Declarations.Of(total: 2, page: 1, Valid("aaa", 3, "Accepted"), Valid("bbb", 1, "Submitted")));
 
         await Extract();
 
@@ -47,30 +37,44 @@ public class DeclarationExtractorTests
         Assert.Equal(2, writes.Count);
         Assert.All(writes, write => Assert.Equal(CsocCaseIntakeMapper.CaseType, write.CaseType));
         Assert.All(writes, write => Assert.Equal(RunId, write.RunId));
+        Assert.All(writes, write => Assert.Equal(StagedCaseStatus.Pending, write.Status));
         Assert.Equal(
-            ("aaa", 3, "Accepted"),
-            (writes[0].SourceSystemId, writes[0].SourceVersion, writes[0].SourceStatus)
+            [("aaa", 3, "ACCEPTED"), ("bbb", 1, "SUBMITTED")],
+            writes.Select(write => (write.SourceSystemId, write.SourceVersion, write.State))
         );
-        Assert.Equal(
-            ("bbb", 1, "Submitted"),
-            (writes[1].SourceSystemId, writes[1].SourceVersion, writes[1].SourceStatus)
-        );
-        Assert.Equal(
-            BsonDocument.Parse(
-                """{ "id": "aaa", "version": 3, "status": "Accepted", "obligationStatus": "Met", "audit": [{ "action": "Accepted" }] }"""
-            ),
-            writes[0].Payload
-        );
-        // Waste Obligations' field order, as the payload comparison depends on it.
-        Assert.Equal(["status", "version", "id"], writes[1].Payload.Names);
+        Assert.NotNull(writes[0].DecisionNote);
+        Assert.Null(writes[1].DecisionNote);
     }
 
     [Fact]
-    public async Task Extract_counts_what_staging_did_with_each_declaration()
+    public async Task Extract_stages_a_declaration_that_cant_become_a_case_as_invalid_and_carries_on()
     {
-        Respond(Declarations.Page(4, total: 4));
-        _staging
-            .Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>())
+        Respond(Declarations.Of(total: 2, page: 1, """{ "id": "aaa", "version": 1 }""", Valid("bbb", 1, "Submitted")));
+
+        var counts = await Extract();
+
+        var writes = StagedWrites();
+        Assert.Equal(["aaa", "bbb"], writes.Select(write => write.SourceSystemId));
+        Assert.Equal("missing-status", writes[0].InvalidReason);
+        Assert.Equal((2, 1, 1), (counts.Fetched, counts.Pending, counts.Invalid));
+        Assert.Empty(_log.Entries);
+    }
+
+    [Fact]
+    public async Task Extract_counts_what_cases_did_with_each_case_and_leaves_out_older_ones()
+    {
+        Respond(
+            Declarations.Of(
+                total: 4,
+                page: 1,
+                Valid("a", 1, "Submitted"),
+                Valid("b", 1, "Submitted"),
+                """{ "id": "c", "version": 1 }""",
+                Valid("d", 1, "Submitted")
+            )
+        );
+        _cases
+            .Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>())
             .Returns(
                 StagingUpsertOutcome.Inserted,
                 StagingUpsertOutcome.Updated,
@@ -81,29 +85,77 @@ public class DeclarationExtractorTests
         var counts = await Extract();
 
         Assert.Equal((1, 1, 1), (counts.Inserted, counts.Updated, counts.Unchanged));
+        Assert.Equal((2, 1), (counts.Pending, counts.Invalid));
         Assert.Equal(4, counts.Fetched);
     }
 
     [Fact]
-    public async Task Extract_when_a_declaration_has_no_status_stages_it_without_one()
+    public async Task Extract_after_a_complete_read_renews_the_lease_and_marks_the_cases_it_did_not_see()
     {
-        Respond(
-            Declarations.Of(
-                total: 2,
-                page: 1,
-                """{ "id": "aaa", "version": 1 }""",
-                """{ "id": "bbb", "version": 1, "status": "Submitted" }"""
-            )
-        );
+        Respond(Declarations.Page(3, total: 3));
+        _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>()).Returns(2);
 
         var counts = await Extract();
 
-        var writes = StagedWrites();
-        Assert.Equal(["aaa", "bbb"], writes.Select(write => write.SourceSystemId));
-        Assert.Null(writes[0].SourceStatus);
-        Assert.Equal(BsonDocument.Parse("""{ "id": "aaa", "version": 1 }"""), writes[0].Payload);
-        Assert.Equal((2, 2), (counts.Fetched, counts.Inserted));
-        Assert.Empty(_log.Entries);
+        Assert.Equal(2, counts.DeletedInSource);
+        Assert.Equal(2, _progress[^1].DeletedInSource);
+        Received.InOrder(() =>
+        {
+            _runs.RenewLease(
+                RunId,
+                Arg.Is<ExtractCounts?>(saved => saved!.TotalAtEnd == 3),
+                Arg.Any<CancellationToken>()
+            );
+            _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>());
+        });
+    }
+
+    public static TheoryData<string> IncompleteReads =>
+        ["page limit", "no total at end", "total changed", "read fewer"];
+
+    [Theory]
+    [MemberData(nameof(IncompleteReads))]
+    public async Task Extract_after_an_incomplete_read_marks_nothing(string cause)
+    {
+        switch (cause)
+        {
+            case "page limit":
+                _client
+                    .SearchComplianceDeclarations(Arg.Any<ComplianceDeclarationSearch>(), Arg.Any<CancellationToken>())
+                    .Returns(call => Declarations.Page(100, 150, call.Arg<ComplianceDeclarationSearch>().Page));
+                break;
+            case "no total at end":
+                Respond(Declarations.Page(3, total: 3));
+                _totalAtEndFails = new HttpRequestException("unavailable");
+                break;
+            case "total changed":
+                Respond(Declarations.Page(3, total: 3));
+                _totalAtEnd = 4;
+                break;
+            default:
+                Respond(Declarations.Page(3, total: 4));
+                _totalAtEnd = 4;
+                break;
+        }
+
+        var counts = await Extract();
+
+        Assert.NotNull(DeclarationExtractor.IncompleteReason(counts));
+        Assert.Null(counts.DeletedInSource);
+        await _cases.DidNotReceiveWithAnyArgs().MarkNotSeen(default!, default!, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Extract_when_the_lease_was_lost_before_marking_marks_nothing()
+    {
+        Respond(Declarations.Page(3, total: 3));
+        _runs
+            .RenewLease(RunId, Arg.Is<ExtractCounts?>(saved => saved!.TotalAtEnd != null), Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        await Assert.ThrowsAsync<StagingRunLostException>(Extract);
+
+        await _cases.DidNotReceiveWithAnyArgs().MarkNotSeen(default!, default!, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -121,6 +173,8 @@ public class DeclarationExtractorTests
                 Fetched = 3,
                 Pages = 1,
                 Inserted = 3,
+                Invalid = 3,
+                DeletedInSource = 0,
             },
             counts
         );
@@ -134,7 +188,7 @@ public class DeclarationExtractorTests
         var counts = await Extract();
 
         Assert.Equal((250, 250, 3), (counts.TotalAtStart, counts.Fetched, counts.Pages));
-        await _staging.Received(250).Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>());
+        await _cases.Received(250).Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -238,7 +292,7 @@ public class DeclarationExtractorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             Extractor().Extract(RunId, null, cancellation.Token)
         );
-        await _staging.Received(3).Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>());
+        await _cases.Received(3).Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -263,13 +317,13 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
-    public async Task Extract_renews_the_lease_after_each_page_and_reports_progress()
+    public async Task Extract_renews_the_lease_after_each_page_and_before_marking_and_reports_progress()
     {
         Respond(Declarations.Page(100, 150, 1), Declarations.Page(50, 150, 2));
 
         await Extract();
 
-        await _runs.Received(2).RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>());
+        await _runs.Received(3).RenewLease(RunId, Arg.Any<ExtractCounts?>(), Arg.Any<CancellationToken>());
         Assert.Equal([100, 150, 150], _progress.Select(progress => progress.Fetched));
         Assert.Null(_progress[0].TotalAtEnd);
         Assert.Equal(150, _progress[^1].TotalAtEnd);
@@ -288,7 +342,7 @@ public class DeclarationExtractorTests
             .Select(call => (ExtractCounts)call.GetArguments()[1]!)
             .ToList();
         Assert.Equal(
-            [(150, 0, 0), (150, 100, 1)],
+            [(150, 0, 0), (150, 100, 1), (150, 150, 2)],
             saved.Select(counts => (counts.TotalAtStart, counts.Fetched, counts.Pages))
         );
         Assert.Equal(100, saved[1].Inserted);
@@ -318,15 +372,15 @@ public class DeclarationExtractorTests
 
         await Assert.ThrowsAsync<StagingRunLostException>(Extract);
 
-        await _staging.DidNotReceiveWithAnyArgs().Upsert(default!, TestContext.Current.CancellationToken);
+        await _cases.DidNotReceiveWithAnyArgs().Upsert(default!, TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task Extract_when_staging_fails_stops_with_the_error()
+    public async Task Extract_when_cases_fails_stops_with_the_error()
     {
         Respond(Declarations.Page(3, total: 3));
-        _staging
-            .Upsert(Arg.Any<StagedSourceRecordWrite>(), Arg.Any<CancellationToken>())
+        _cases
+            .Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new TimeoutException("Mongo is unreachable."));
 
         await Assert.ThrowsAsync<TimeoutException>(Extract);
@@ -355,15 +409,31 @@ public class DeclarationExtractorTests
     private Task<ExtractCounts> Extract() =>
         Extractor().Extract(RunId, new Recorder(_progress), TestContext.Current.CancellationToken);
 
-    private DeclarationExtractor Extractor() => new(_client, _staging, _runs, _log);
+    private DeclarationExtractor Extractor() => new(_client, _cases, _runs, _log);
 
-    private List<StagedSourceRecordWrite> StagedWrites() =>
+    private List<StagedCaseWrite> StagedWrites() =>
         [
-            .. _staging
+            .. _cases
                 .ReceivedCalls()
-                .Where(call => call.GetMethodInfo().Name == nameof(IStagingSourceRecordStore.Upsert))
-                .Select(call => (StagedSourceRecordWrite)call.GetArguments()[0]!),
+                .Where(call => call.GetMethodInfo().Name == nameof(IStagingCaseStore.Upsert))
+                .Select(call => (StagedCaseWrite)call.GetArguments()[0]!),
         ];
+
+    // A declaration that becomes a case: every field the mapper and the decision note need.
+    private static string Valid(string id, int version, string status) =>
+        $$"""
+            {
+              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+              "organisation": {
+                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+              },
+              "audit": [
+                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+              ]
+            }
+            """;
 
     // The pages in order; the read of the total at the end (page size 1) gets the last page's total, unless set or
     // made to fail.

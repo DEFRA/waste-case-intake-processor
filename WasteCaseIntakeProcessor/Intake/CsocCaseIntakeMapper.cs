@@ -21,6 +21,13 @@ public static class CsocCaseIntakeMapper
         ["Northern Ireland Environment Agency"] = "N_IRELAND",
     };
 
+    private static readonly Dictionary<string, string> StatusToState = new(StringComparer.Ordinal)
+    {
+        [SubmittedStatus] = "SUBMITTED",
+        ["Accepted"] = "ACCEPTED",
+        ["Cancelled"] = "CANCELLED",
+    };
+
     public static bool IsSubmitted(ComplianceDeclaration declaration) =>
         string.Equals(declaration.Status, SubmittedStatus, StringComparison.Ordinal);
 
@@ -47,6 +54,34 @@ public static class CsocCaseIntakeMapper
             BuildDisplayData(declaration, organisation),
             IntakeSource
         );
+    }
+
+    /// <summary>
+    /// The request that imports an existing declaration: <see cref="Map"/>'s, started in the state of its status, with
+    /// its <c>created</c> kept as the submission time.
+    /// </summary>
+    public static CaseIntakeRequest MapForImport(ComplianceDeclaration declaration)
+    {
+        if (declaration.Status is null)
+        {
+            throw new IntakeEventProcessingException("missing-status");
+        }
+
+        if (!StatusToState.TryGetValue(declaration.Status, out var state))
+        {
+            throw new IntakeEventProcessingException("unknown-status");
+        }
+
+        if (declaration.Created is not { } created)
+        {
+            throw new IntakeEventProcessingException("missing-created");
+        }
+
+        return Map(declaration) with
+        {
+            InitialState = state,
+            CreatedAt = created,
+        };
     }
 
     public static string MapNation(string? regulator)

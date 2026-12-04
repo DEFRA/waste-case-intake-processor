@@ -13,6 +13,7 @@ using MongoDB.Driver;
 using NSubstitute;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Test.Authentication;
@@ -69,7 +70,7 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
     }
 
     [Fact]
-    public async Task Extract_writes_a_running_record_that_ends_succeeded_with_the_counts_and_stages_the_declarations()
+    public async Task Extract_writes_a_running_record_that_ends_succeeded_with_the_counts_and_stages_a_case_per_declaration()
     {
         var handler = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
@@ -88,20 +89,21 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         Assert.Equal(2, extract.GetProperty("totalAtEnd").GetInt32());
         Assert.Equal(2, extract.GetProperty("fetched").GetInt32());
         Assert.Equal(2, extract.GetProperty("inserted").GetInt32());
+        Assert.Equal(2, extract.GetProperty("pending").GetInt32());
+        Assert.Equal(0, extract.GetProperty("invalid").GetInt32());
+        Assert.Equal(0, extract.GetProperty("deletedInSource").GetInt32());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
 
-        var staged = await StagedRecords();
-        Assert.Equal(["aaa", "bbb"], staged.Select(record => record["sourceSystemId"].AsString).Order());
-        Assert.All(staged, record => Assert.Equal(runId, record["lastSeenRunId"].AsString));
-        Assert.All(staged, record => Assert.Equal("CSoC", record["caseType"].AsString));
-        Assert.Equal(
-            "Met",
-            staged.Single(record => record["sourceSystemId"] == "aaa")["payload"]["obligationStatus"].AsString
-        );
+        var staged = await StagedCases();
+        Assert.Equal(["aaa", "bbb"], staged.Select(stagedCase => stagedCase["sourceSystemId"].AsString).Order());
+        Assert.All(staged, stagedCase => Assert.Equal(runId, stagedCase["lastSeenRunId"].AsString));
+        Assert.All(staged, stagedCase => Assert.Equal("CSoC", stagedCase["caseType"].AsString));
+        Assert.All(staged, stagedCase => Assert.Equal("Pending", stagedCase["status"].AsString));
+        Assert.All(staged, stagedCase => Assert.Equal("SUBMITTED", stagedCase["request"]["initialState"].AsString));
     }
 
     [Fact]
-    public async Task Extract_run_twice_leaves_one_record_per_declaration_and_updates_the_one_that_changed()
+    public async Task Extract_run_twice_leaves_one_case_per_declaration_and_updates_the_one_that_changed()
     {
         var handler = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
@@ -117,9 +119,64 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         Assert.Equal(0, extract.GetProperty("inserted").GetInt32());
         Assert.Equal(1, extract.GetProperty("updated").GetInt32());
         Assert.Equal(1, extract.GetProperty("unchanged").GetInt32());
-        var staged = await StagedRecords();
+        var staged = await StagedCases();
         Assert.Equal(2, staged.Count);
-        Assert.Equal("Accepted", staged.Single(record => record["sourceSystemId"] == "bbb")["sourceStatus"].AsString);
+        var changed = staged.Single(stagedCase => stagedCase["sourceSystemId"] == "bbb");
+        Assert.Equal(
+            ("Pending", "ACCEPTED", 2),
+            (changed["status"].AsString, changed["state"].AsString, changed["sourceVersion"].AsInt32)
+        );
+        Assert.StartsWith(
+            "Accepted by regulator@ea.test on ",
+            changed["decisionNote"].AsString,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task Extract_when_a_declaration_is_gone_from_the_next_complete_read_marks_its_case_deleted_in_source()
+    {
+        var handler = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondWith(HttpStatusCode.OK, Page(Declaration("aaa", "Submitted")))
+            .RespondWith(HttpStatusCode.OK, Page(Declaration("aaa", "Submitted")));
+        await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
+
+        await WaitForRunToEnd(factory, await StartExtract(factory));
+        var second = await WaitForRunToEnd(factory, await StartExtract(factory));
+
+        Assert.Equal("Succeeded", second.GetProperty("status").GetString());
+        Assert.Equal(1, second.GetProperty("extract").GetProperty("deletedInSource").GetInt32());
+        var gone = (await StagedCases()).Single(stagedCase => stagedCase["sourceSystemId"] == "bbb");
+        Assert.Equal(("Invalid", "deleted-in-source"), (gone["status"].AsString, gone["invalidReason"].AsString));
+    }
+
+    [Fact]
+    public async Task Extract_calls_only_get_on_waste_obligations_nothing_on_case_management_and_the_run_shows_no_personal_data()
+    {
+        var wasteObligations = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"));
+        var caseManagement = new StubHttpMessageHandler();
+        await using var factory = CreateFactory(services =>
+        {
+            UseWasteObligations(services, wasteObligations);
+            services
+                .AddHttpClient<ICaseManagementClient, CaseManagementClient>()
+                .ConfigurePrimaryHttpMessageHandler(() => caseManagement);
+        });
+
+        var runId = await StartExtract(factory);
+        await WaitForRunToEnd(factory, runId);
+        var response = await Send(factory, HttpMethod.Get, Runs + runId, s_reader);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.All(wasteObligations.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+        Assert.Empty(caseManagement.Requests);
+        Assert.DoesNotContain("Sam Producer", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("@", body, StringComparison.Ordinal);
+        Assert.Equal(2, (await StagedCases()).Count);
     }
 
     [Fact]
@@ -359,13 +416,30 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
     private const string UnreachableMongo = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=500";
 
     private static string TwoDeclarations(string secondStatus, int secondVersion = 1) =>
+        Page(Declaration("aaa", "Submitted"), Declaration("bbb", secondStatus, secondVersion));
+
+    private static string Page(params string[] declarations) =>
         $$"""
             {
-              "complianceDeclarations": [
-                { "id": "aaa", "version": 1, "status": "Submitted", "obligationStatus": "Met" },
-                { "id": "bbb", "version": {{secondVersion}}, "status": "{{secondStatus}}" }
-              ],
-              "total": 2, "page": 1, "pageSize": 100
+              "complianceDeclarations": [{{string.Join(", ", declarations)}}],
+              "total": {{declarations.Length}}, "page": 1, "pageSize": 100
+            }
+            """;
+
+    // A declaration that becomes a case, with personal data (a submitter name, emails) the run must not show.
+    private static string Declaration(string id, string status, int version = 1) =>
+        $$"""
+            {
+              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+              "submitterName": "Sam Producer", "obligationCoveragePercentage": 87.30,
+              "organisation": {
+                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+              },
+              "audit": [
+                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+              ]
             }
             """;
 
@@ -402,9 +476,9 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
 
     private TestMongoDbClientFactory MongoFactory() => new(mongo.ConnectionString, _databaseName);
 
-    private Task<List<BsonDocument>> StagedRecords() =>
+    private Task<List<BsonDocument>> StagedCases() =>
         MongoFactory()
-            .GetCollection<BsonDocument>(StagingSourceRecordStore.CollectionName)
+            .GetCollection<BsonDocument>(StagingCaseStore.CollectionName)
             .Find(FilterDefinition<BsonDocument>.Empty)
             .ToListAsync(TestContext.Current.CancellationToken);
 

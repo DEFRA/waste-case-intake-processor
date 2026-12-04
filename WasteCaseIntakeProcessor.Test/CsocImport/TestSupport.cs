@@ -41,7 +41,7 @@ internal static class Eventually
 
 internal static class Declarations
 {
-    /// <summary>A page of declarations with a status, each with its JSON as the client would return it.</summary>
+    /// <summary>A page of declarations with a status.</summary>
     public static ComplianceDeclarationsPage Page(int count, int total, int page = 1) =>
         Of(
             total,
@@ -53,18 +53,16 @@ internal static class Declarations
             ]
         );
 
-    /// <summary>A page built from each declaration's JSON, parsed as the client parses it.</summary>
-    public static ComplianceDeclarationsPage Of(int total, int page, params string[] declarations)
-    {
-        var json = declarations.Select(declaration => JsonDocument.Parse(declaration).RootElement.Clone()).ToList();
-        return new ComplianceDeclarationsPage(
-            [.. json.Select(element => element.Deserialize<ComplianceDeclaration>(JsonSerializerOptions.Web)!)],
+    /// <summary>A page built from each declaration's JSON.</summary>
+    public static ComplianceDeclarationsPage Of(int total, int page, params string[] declarations) =>
+        new(
+            [
+                .. declarations.Select(declaration =>
+                    JsonSerializer.Deserialize<ComplianceDeclaration>(declaration, JsonSerializerOptions.Web)!
+                ),
+            ],
             total,
             page,
             ComplianceDeclarationSearch.MaximumPageSize
-        )
-        {
-            ReceivedJson = json,
-        };
-    }
+        );
 }

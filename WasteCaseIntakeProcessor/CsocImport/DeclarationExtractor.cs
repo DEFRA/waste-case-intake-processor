@@ -7,21 +7,22 @@ namespace WasteCaseIntakeProcessor.CsocImport;
 public interface IDeclarationExtractor
 {
     /// <summary>
-    /// Reads every compliance declaration and stages it under the run. Reports the counts after each page, so a
-    /// run that fails part way can record how far it got.
+    /// Reads every compliance declaration and stages the case it becomes under the run; after a complete read, marks
+    /// the staged cases it didn't see as deleted in the source. Reports the counts after each page, so a run that fails
+    /// part way can record how far it got.
     /// </summary>
     Task<ExtractCounts> Extract(string runId, IProgress<ExtractCounts>? progress, CancellationToken cancellationToken);
 }
 
 /// <summary>
 /// Reads every compliance declaration from Waste Obligations, a page at a time, with no sort and no filter, so
-/// Waste Obligations orders them by id and new ones land at the end; and stages each one, as received, under the
+/// Waste Obligations orders them by id and new ones land at the end; and stages the case each one becomes under the
 /// CSoC case type. Renews the run's lease after reading each page, before staging it, and reads Waste Obligations'
 /// total again at the end.
 /// </summary>
 public sealed class DeclarationExtractor(
     IWasteObligationsClient client,
-    IStagingSourceRecordStore staging,
+    IStagingCaseStore cases,
     IStagingRunStore runs,
     ILogger<DeclarationExtractor> logger
 ) : IDeclarationExtractor
@@ -72,10 +73,33 @@ public sealed class DeclarationExtractor(
         } while (read == PageSize);
 
         counts = counts with { TotalAtEnd = await TotalAtEnd(runId, cancellationToken) };
+        if (IncompleteReason(counts) is null)
+        {
+            if (!await runs.RenewLease(runId, counts, cancellationToken))
+                throw new StagingRunLostException(runId);
+
+            counts = counts with
+            {
+                DeletedInSource = await cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, runId, cancellationToken),
+            };
+        }
+
         progress?.Report(counts);
 
         return counts;
     }
+
+    /// <summary>Why the read may have missed declarations, or null if it didn't.</summary>
+    public static string? IncompleteReason(ExtractCounts counts) =>
+        counts switch
+        {
+            { StoppedAtPageLimit: true } => "Waste Obligations kept returning full pages past its total",
+            { TotalAtEnd: null } => "Waste Obligations' total at the end could not be read",
+            _ when counts.TotalAtEnd != counts.TotalAtStart => "Waste Obligations' total changed during the run",
+            _ when counts.Fetched != counts.TotalAtEnd =>
+                $"the run read {counts.Fetched} declarations, but Waste Obligations has {counts.TotalAtEnd}",
+            _ => null,
+        };
 
     // A failure is logged and leaves the total out: the run ends incomplete, not failed.
     private async Task<int?> TotalAtEnd(string runId, CancellationToken cancellationToken)
@@ -108,31 +132,31 @@ public sealed class DeclarationExtractor(
         CancellationToken cancellationToken
     )
     {
-        if (page.ReceivedJson.Count != page.ComplianceDeclarations.Count)
-            throw new InvalidOperationException("The page's declarations and their JSON don't line up.");
-
-        for (var i = 0; i < page.ComplianceDeclarations.Count; i++)
+        foreach (var declaration in page.ComplianceDeclarations)
         {
-            var declaration = page.ComplianceDeclarations[i];
-            var outcome = await staging.Upsert(
-                new StagedSourceRecordWrite(
-                    CsocCaseIntakeMapper.CaseType,
-                    declaration.Id,
-                    declaration.Version,
-                    declaration.Status,
-                    StagedPayload.FromJson(page.ReceivedJson[i]),
-                    runId
-                ),
-                cancellationToken
-            );
+            var stagedCase = DeclarationCase.For(declaration, runId);
+            var outcome = await cases.Upsert(stagedCase, cancellationToken);
+
+            // Older: a newer version is staged, nothing was written; not counted.
+            if (outcome == StagingUpsertOutcome.Older)
+                continue;
+
             counts = outcome switch
             {
                 StagingUpsertOutcome.Inserted => counts with { Inserted = counts.Inserted + 1 },
                 StagingUpsertOutcome.Updated => counts with { Updated = counts.Updated + 1 },
-                StagingUpsertOutcome.Unchanged => counts with { Unchanged = counts.Unchanged + 1 },
-                // Older: a newer version is staged, nothing was written; not counted.
-                _ => counts,
+                _ => counts with { Unchanged = counts.Unchanged + 1 },
             };
+            counts =
+                stagedCase.Status == StagedCaseStatus.Pending
+                    ? counts with
+                    {
+                        Pending = counts.Pending + 1,
+                    }
+                    : counts with
+                    {
+                        Invalid = counts.Invalid + 1,
+                    };
         }
 
         return counts;
