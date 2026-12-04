@@ -110,58 +110,61 @@ public class DeclarationCaseTests
         );
     }
 
-    public static TheoryData<string, ComplianceDeclaration> InvalidDeclarations =>
-        new()
-        {
-            { "missing-status", Declaration("Accepted") with { Status = null } },
-            { "unknown-status", Declaration("Accepted") with { Status = "Unsubmitted" } },
-            { "missing-created", Declaration("Accepted") with { Created = null } },
-            { "invalid-declaration-payload", Declaration("Accepted") with { Organisation = null } },
-            {
-                "unknown-regulator",
-                Declaration("Accepted") with
-                {
-                    Organisation = Organisation() with { Regulator = "Elsewhere" },
-                }
-            },
-            {
-                "unknown-registration-type",
-                Declaration("Accepted") with
-                {
-                    Organisation = Organisation() with { RegistrationType = "Other" },
-                }
-            },
-            { "missing-decision-audit", Declaration("Accepted") with { Audit = [] } },
-            {
-                "incomplete-decision-audit",
-                Declaration("Accepted") with
-                {
-                    Audit = [new DeclarationAuditEntry(Action: "Accepted")],
-                }
-            },
-            {
-                "missing-cancellation-reason",
-                Declaration("Cancelled") with
-                {
-                    Audit = [Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test")],
-                }
-            },
-            {
-                "decision-note-too-long",
-                Declaration("Cancelled") with
-                {
-                    Audit = [Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test", new string('x', 4000))],
-                }
-            },
-        };
-
-    [Theory]
-    [MemberData(nameof(InvalidDeclarations))]
-    public void For_a_declaration_that_cant_become_a_case_stages_it_invalid_with_the_reason(
-        string reason,
-        ComplianceDeclaration declaration
+    // Keyed by reason, so the theory's data is the reason alone: xUnit can show each row only if its data serialises.
+    private static readonly Dictionary<string, ComplianceDeclaration> s_invalidDeclarations = new(
+        StringComparer.Ordinal
     )
     {
+        { "missing-status", Declaration("Accepted") with { Status = null } },
+        { "unknown-status", Declaration("Accepted") with { Status = "Unsubmitted" } },
+        { "missing-created", Declaration("Accepted") with { Created = null } },
+        { "invalid-declaration-payload", Declaration("Accepted") with { Organisation = null } },
+        {
+            "unknown-regulator",
+            Declaration("Accepted") with
+            {
+                Organisation = Organisation() with { Regulator = "Elsewhere" },
+            }
+        },
+        {
+            "unknown-registration-type",
+            Declaration("Accepted") with
+            {
+                Organisation = Organisation() with { RegistrationType = "Other" },
+            }
+        },
+        { "missing-decision-audit", Declaration("Accepted") with { Audit = [] } },
+        {
+            "incomplete-decision-audit",
+            Declaration("Accepted") with
+            {
+                Audit = [new DeclarationAuditEntry(Action: "Accepted")],
+            }
+        },
+        {
+            "missing-cancellation-reason",
+            Declaration("Cancelled") with
+            {
+                Audit = [Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test")],
+            }
+        },
+        {
+            "decision-note-too-long",
+            Declaration("Cancelled") with
+            {
+                Audit = [Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test", new string('x', 4000))],
+            }
+        },
+    };
+
+    public static TheoryData<string> InvalidReasons => new(s_invalidDeclarations.Keys);
+
+    [Theory]
+    [MemberData(nameof(InvalidReasons))]
+    public void For_a_declaration_that_cant_become_a_case_stages_it_invalid_with_the_reason(string reason)
+    {
+        var declaration = s_invalidDeclarations[reason];
+
         var staged = DeclarationCase.For(declaration, RunId);
 
         Assert.Equal(StagedCaseStatus.Invalid, staged.Status);
