@@ -28,6 +28,12 @@ public static class CsocCaseIntakeMapper
         ["Cancelled"] = "CANCELLED",
     };
 
+    /// <summary>The Case Management states an imported case can start in.</summary>
+    public static IReadOnlyCollection<string> ImportStates => StatusToState.Values;
+
+    /// <summary>The Case Management state an imported declaration with this status starts in, or null.</summary>
+    public static string? ImportState(string status) => StatusToState.GetValueOrDefault(status);
+
     public static bool IsSubmitted(ComplianceDeclaration declaration) =>
         string.Equals(declaration.Status, SubmittedStatus, StringComparison.Ordinal);
 
@@ -99,6 +105,14 @@ public static class CsocCaseIntakeMapper
 
         throw new IntakeEventProcessingException("unknown-regulator");
     }
+
+    /// <summary>The regulator as the mapper knows it (its usual spelling), or null if it isn't one it can map.</summary>
+    public static string? KnownRegulator(string? regulator) =>
+        regulator is null
+            ? null
+            : RegulatorToNation.Keys.FirstOrDefault(known =>
+                string.Equals(known, regulator.Trim(), StringComparison.OrdinalIgnoreCase)
+            );
 
     public static string MapProducerType(string? registrationType) =>
         registrationType switch

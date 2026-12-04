@@ -282,6 +282,134 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     }
 
     [Fact]
+    public async Task DeleteCaseType_deletes_every_case_of_the_case_type_whatever_its_status_and_no_other()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "pending" }, Token);
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+            {
+                SourceSystemId = "invalid",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "loaded" }, Token);
+        await Collection()
+            .UpdateOneAsync(
+                new BsonDocument("sourceSystemId", "loaded"),
+                new BsonDocument("$set", new BsonDocument("status", "Created")),
+                cancellationToken: Token
+            );
+        await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        var deleted = await store.DeleteCaseType(CaseType, Token);
+
+        Assert.Equal(3, deleted);
+        var left = Assert.Single(await RawDocuments());
+        Assert.Equal("OtherCaseType", left["caseType"].AsString);
+        Assert.Equal(0, await store.DeleteCaseType(CaseType, Token));
+    }
+
+    [Fact]
+    public async Task CountRun_counts_only_the_case_types_cases_the_run_saw_by_status_state_reason_and_nation()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "a" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-2") with
+            {
+                SourceSystemId = "b",
+                State = "SUBMITTED",
+                Request = Request("SUBMITTED", nation: "WALES"),
+            },
+            Token
+        );
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-2", reason: "missing-created") with
+            {
+                SourceSystemId = "c",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "not-seen" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-2") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        var counts = await store.CountRun(CaseType, "run-2", Token);
+
+        Assert.Equal(3, counts.Cases);
+        Assert.Equal(Counts(("Invalid", 1), ("Pending", 2)), counts.Status);
+        Assert.Equal(Counts(("ACCEPTED", 1), ("SUBMITTED", 1)), counts.State);
+        Assert.Equal(Counts(("missing-created", 1)), counts.InvalidReason);
+        Assert.Equal(Counts(("ENGLAND", 1), ("WALES", 1)), counts.Nation);
+    }
+
+    [Fact]
+    public async Task CountRun_for_a_run_that_staged_nothing_is_empty()
+    {
+        var counts = await CreateStore().CountRun(CaseType, "run-9", Token);
+
+        Assert.Equal(0, counts.Cases);
+        Assert.Empty(counts.Status);
+        Assert.Empty(counts.State);
+        Assert.Empty(counts.InvalidReason);
+        Assert.Empty(counts.Nation);
+    }
+
+    [Fact]
+    public async Task InvalidIds_lists_the_case_types_invalid_cases_by_reason_in_id_order_with_exact_counts()
+    {
+        var store = CreateStore();
+        foreach (var id in new[] { "c", "a", "b" })
+            await store.Upsert(
+                Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+                {
+                    SourceSystemId = id,
+                },
+                Token
+            );
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "unknown-regulator") with
+            {
+                SourceSystemId = "d",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "pending" }, Token);
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        var ids = await store.InvalidIds(CaseType, limit: 2, Token);
+
+        Assert.Equal(["missing-created", "unknown-regulator"], ids.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(3, ids["missing-created"].Count);
+        Assert.Equal(["a", "b"], ids["missing-created"].Ids);
+        Assert.True(ids["missing-created"].Truncated);
+        Assert.Equal(1, ids["unknown-regulator"].Count);
+        Assert.Equal(["d"], ids["unknown-regulator"].Ids);
+        Assert.False(ids["unknown-regulator"].Truncated);
+    }
+
+    [Fact]
     public async Task Store_creates_a_unique_index_on_case_type_and_source_id()
     {
         CreateStore();
@@ -327,12 +455,15 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             RunId: runId
         );
 
-    private static BsonDocument Request(string state) =>
+    private static Dictionary<string, int> Counts(params (string Value, int Count)[] counts) =>
+        counts.ToDictionary(count => count.Value, count => count.Count, StringComparer.Ordinal);
+
+    private static BsonDocument Request(string state, string nation = "ENGLAND") =>
         new()
         {
             { "caseType", CaseType },
             { "sourceSystemId", SourceId },
-            { "nation", "ENGLAND" },
+            { "nation", nation },
             { "initialState", state },
             { "createdAt", "2025-11-03T09:15:00+00:00" },
         };

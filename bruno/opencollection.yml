@@ -63,11 +63,11 @@ docs:
 
     Every request inherits the collection's API key auth, which sends `CDP_API_KEY` in the `x-api-key` header for the CDP gateway. The `local` environment doesn't set it; the service ignores that header.
 
-    For routes under `/admin/`, the collection's pre-request script adds `Authorization: Basic` with `adminClientId` and `adminClientSecret`. `Start extract` needs the `admin:run` role and `Get run` needs `admin:read`.
+    For routes under `/admin/`, the collection's pre-request script adds `Authorization: Basic` with `adminClientId` and `adminClientSecret`. `Start extract` and `Delete staging` need the `admin:run` role and `Get run` needs `admin:read`.
 
     ## Running the collection
 
-    Run the requests in order. `Start extract` starts a run and saves its id as `runId`, which `Get run` uses. `Get run` shows the run's status and its counts (so far while it is running).
+    Run the requests in order. `Start extract` starts a run and saves its id as `runId`, which `Get run` uses. `Get run` shows the run's status, its counts (so far while it is running) and, after a complete read, its check against Waste Obligations' totals. `Delete staging` deletes CSoC's staged cases once the import is signed off; a later `Start extract` stages them again.
   type: text/markdown
 bundled: false
 extensions:

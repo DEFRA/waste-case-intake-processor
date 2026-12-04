@@ -18,6 +18,19 @@ public interface IStagingCaseStore
     /// returns how many there are. Cases a later step has moved on are left alone.
     /// </summary>
     Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken);
+
+    /// <summary>Deletes every staged case of the case type, whatever its status, and returns how many there were.</summary>
+    Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken);
+
+    /// <summary>Counts the case type's cases the run saw: all, and by status, state, invalid reason and nation.</summary>
+    Task<StagedRunCounts> CountRun(string caseType, string runId, CancellationToken cancellationToken);
+
+    /// <summary>The case type's invalid cases by reason: the exact count and the first source ids, in id order.</summary>
+    Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
+        string caseType,
+        int limit,
+        CancellationToken cancellationToken
+    );
 }
 
 /// <summary>
@@ -31,6 +44,9 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     public const string CollectionName = "stagingCases";
 
     private const string RequestElement = "request";
+    private const string Match = "$match";
+    private const string StatusField = "status";
+    private const string CountField = "count";
 
     private static readonly FilterDefinitionBuilder<StagedCase> s_filter = Builders<StagedCase>.Filter;
     private static readonly UpdateDefinitionBuilder<StagedCase> s_update = Builders<StagedCase>.Update;
@@ -97,6 +113,123 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
 
         return (int)result.MatchedCount;
     }
+
+    public async Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken)
+    {
+        var result = await Collection.DeleteManyAsync(s_filter.Eq(x => x.CaseType, caseType), cancellationToken);
+
+        return (int)result.DeletedCount;
+    }
+
+    public async Task<StagedRunCounts> CountRun(string caseType, string runId, CancellationToken cancellationToken)
+    {
+        var pending = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Pending)));
+        var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
+        BsonDocument[] stages =
+        [
+            new(Match, new BsonDocument { { "caseType", caseType }, { "lastSeenRunId", runId } }),
+            new(
+                "$facet",
+                new BsonDocument
+                {
+                    {
+                        StatusField,
+                        new BsonArray { CountBy("$status") }
+                    },
+                    {
+                        "state",
+                        new BsonArray { pending, CountBy("$state") }
+                    },
+                    {
+                        "invalidReason",
+                        new BsonArray { invalid, CountBy("$invalidReason") }
+                    },
+                    {
+                        "nation",
+                        new BsonArray { pending, CountBy($"${RequestElement}.nation") }
+                    },
+                }
+            ),
+        ];
+
+        var result = await (
+            await Collection.AggregateAsync(
+                PipelineDefinition<StagedCase, BsonDocument>.Create(stages),
+                cancellationToken: cancellationToken
+            )
+        ).SingleAsync(cancellationToken);
+
+        var status = Counts(result[StatusField]);
+        return new StagedRunCounts
+        {
+            Cases = status.Values.Sum(),
+            Status = status,
+            State = Counts(result["state"]),
+            InvalidReason = Counts(result["invalidReason"]),
+            Nation = Counts(result["nation"]),
+        };
+    }
+
+    public async Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
+        string caseType,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        BsonDocument[] stages =
+        [
+            new(
+                Match,
+                new BsonDocument { { "caseType", caseType }, { StatusField, nameof(StagedCaseStatus.Invalid) } }
+            ),
+            new("$sort", new BsonDocument("sourceSystemId", 1)),
+            new(
+                "$group",
+                new BsonDocument
+                {
+                    { "_id", "$invalidReason" },
+                    { CountField, new BsonDocument("$sum", 1) },
+                    { "ids", new BsonDocument("$push", "$sourceSystemId") },
+                }
+            ),
+            new(
+                "$project",
+                new BsonDocument
+                {
+                    { CountField, 1 },
+                    { "ids", new BsonDocument("$slice", new BsonArray { "$ids", limit }) },
+                }
+            ),
+        ];
+
+        var groups = await (
+            await Collection.AggregateAsync(
+                PipelineDefinition<StagedCase, BsonDocument>.Create(stages),
+                cancellationToken: cancellationToken
+            )
+        ).ToListAsync(cancellationToken);
+
+        return groups.ToDictionary(
+            group => Key(group["_id"]),
+            group => new StagedIdList
+            {
+                Count = group[CountField].AsInt32,
+                Ids = [.. group["ids"].AsBsonArray.Select(id => id.AsString)],
+                Truncated = group[CountField].AsInt32 > limit,
+            },
+            StringComparer.Ordinal
+        );
+    }
+
+    private static BsonDocument CountBy(string field) =>
+        new("$group", new BsonDocument { { "_id", field }, { CountField, new BsonDocument("$sum", 1) } });
+
+    private static Dictionary<string, int> Counts(BsonValue groups) =>
+        groups
+            .AsBsonArray.Select(group => group.AsBsonDocument)
+            .ToDictionary(group => Key(group["_id"]), group => group[CountField].AsInt32, StringComparer.Ordinal);
+
+    private static string Key(BsonValue value) => value.IsBsonNull ? "missing" : value.ToString()!;
 
     // An explicit $eq: a plain equality would render { field: { ... } }, which Mongo reads as an operator expression
     // when the document's first key starts with '$'.

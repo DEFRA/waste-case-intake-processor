@@ -5,7 +5,10 @@ namespace WasteCaseIntakeProcessor.Test.Services;
 
 public sealed class StubHttpMessageHandler : HttpMessageHandler
 {
+    private static readonly string[] s_filters = ["&status=", "&obligationYear=", "&registrationType=", "&country="];
+
     private readonly Queue<Func<HttpResponseMessage>> _responses = new();
+    private Func<Uri, string>? _filteredSearch;
 
     public List<HttpRequestMessage> Requests { get; } = [];
 
@@ -21,6 +24,17 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
     public StubHttpMessageHandler RespondWith(Exception exception)
     {
         _responses.Enqueue(() => throw exception);
+
+        return this;
+    }
+
+    /// <summary>
+    /// Answers Waste Obligations searches that send a filter (the extract's check) with the body this gives for the URL,
+    /// outside the queue, so the queued pages stay in order.
+    /// </summary>
+    public StubHttpMessageHandler RespondToFilteredSearches(Func<Uri, string> body)
+    {
+        _filteredSearch = body;
 
         return this;
     }
@@ -52,11 +66,26 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         Requests.Add(request);
 
+        if (_filteredSearch is not null && IsFilteredSearch(request.RequestUri))
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        _filteredSearch(request.RequestUri!),
+                        Encoding.UTF8,
+                        "application/json"
+                    ),
+                }
+            );
+
         if (_responses.Count == 0)
             throw new InvalidOperationException("No stub response left for " + request.RequestUri);
 
         return Task.FromResult(_responses.Dequeue()());
     }
+
+    private static bool IsFilteredSearch(Uri? uri) =>
+        uri?.Query is { } query && s_filters.Any(filter => query.Contains(filter, StringComparison.Ordinal));
 }
 
 internal class StalledStream : Stream

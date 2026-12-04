@@ -40,6 +40,7 @@ public sealed class DeclarationExtractor(
     )
     {
         var counts = new ExtractCounts();
+        var tallies = new DeclarationTallies();
         var pageLimit = int.MaxValue;
         int read;
         do
@@ -66,9 +67,14 @@ public sealed class DeclarationExtractor(
             if (!await runs.RenewLease(runId, counts, cancellationToken))
                 throw new StagingRunLostException(runId);
 
-            counts = await Stage(runId, page, counts, cancellationToken);
+            counts = await Stage(runId, page, counts, tallies, cancellationToken);
             read = page.ComplianceDeclarations.Count;
-            counts = counts with { Fetched = counts.Fetched + read, Pages = counts.Pages + 1 };
+            counts = counts with
+            {
+                Fetched = counts.Fetched + read,
+                Pages = counts.Pages + 1,
+                Tallies = tallies.Snapshot(),
+            };
             progress?.Report(counts);
         } while (read == PageSize);
 
@@ -129,12 +135,18 @@ public sealed class DeclarationExtractor(
         string runId,
         ComplianceDeclarationsPage page,
         ExtractCounts counts,
+        DeclarationTallies tallies,
         CancellationToken cancellationToken
     )
     {
         foreach (var declaration in page.ComplianceDeclarations)
         {
+            // Every declaration read, like Fetched: the check compares these with Waste Obligations' own totals.
+            tallies.Add(declaration);
+
             var stagedCase = DeclarationCase.For(declaration, runId);
+            if (stagedCase.Status == StagedCaseStatus.Invalid)
+                tallies.AddInvalid(declaration);
             var outcome = await cases.Upsert(stagedCase, cancellationToken);
 
             // Older: a newer version is staged, nothing was written; not counted.

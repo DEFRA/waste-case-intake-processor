@@ -41,3 +41,19 @@ public enum BusinessCountry
     Scotland,
     Wales,
 }
+
+/// <summary>Waste Obligations' codes for business countries: what it stores on a declaration and filters by.</summary>
+public static class BusinessCountryCodes
+{
+    public static IReadOnlyList<string> All { get; } = [.. Enum.GetValues<BusinessCountry>().Select(For)];
+
+    public static string For(BusinessCountry country) =>
+        country switch
+        {
+            BusinessCountry.England => "GB-ENG",
+            BusinessCountry.NorthernIreland => "GB-NIR",
+            BusinessCountry.Scotland => "GB-SCT",
+            BusinessCountry.Wales => "GB-WLS",
+            _ => throw new ArgumentOutOfRangeException(nameof(country), country, "Unknown business country"),
+        };
+}

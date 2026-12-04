@@ -18,6 +18,9 @@ public interface IStagingRunStore
     /// </summary>
     Task<bool> RenewLease(string runId, ExtractCounts? progress, CancellationToken cancellationToken);
 
+    /// <summary>Saves a running run's check. False, and nothing changes, if the run is no longer running.</summary>
+    Task<bool> SaveCheck(string runId, StagingCheck check, CancellationToken cancellationToken);
+
     /// <summary>
     /// Records how a running run ended; without counts, the progress saved so far stays. False, and nothing changes, if
     /// the run is no longer running (its lease lapsed and another start interrupted it).
@@ -26,6 +29,18 @@ public interface IStagingRunStore
         string runId,
         StagingRunStatus status,
         ExtractCounts? extract,
+        StagingRunError? error,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Records how a running delete run ended, with its counts if it succeeded. False, and nothing changes, if the run is
+    /// no longer running.
+    /// </summary>
+    Task<bool> FinishDelete(
+        string runId,
+        StagingRunStatus status,
+        DeleteCounts? delete,
         StagingRunError? error,
         CancellationToken cancellationToken
     );
@@ -108,6 +123,9 @@ public sealed class StagingRunStore(
         return result.MatchedCount == 1;
     }
 
+    public async Task<bool> SaveCheck(string runId, StagingCheck check, CancellationToken cancellationToken) =>
+        await UpdateRunning(runId, s_update.Set(x => x.Check, check), cancellationToken);
+
     public async Task<bool> Finish(
         string runId,
         StagingRunStatus status,
@@ -116,18 +134,21 @@ public sealed class StagingRunStore(
         CancellationToken cancellationToken
     )
     {
-        if (status == StagingRunStatus.Running)
-            throw new ArgumentOutOfRangeException(nameof(status), status, "A run can't finish as running.");
-
-        var update = s_update.Set(x => x.Status, status).Set(x => x.FinishedAt, Now()).Set(x => x.Error, error);
+        var update = Ended(status, error);
         // No counts: keep the progress saved so far.
         if (extract is not null)
             update = update.Set(x => x.Extract, extract);
 
-        var result = await Collection.UpdateOneAsync(Running(runId), update, cancellationToken: cancellationToken);
-
-        return result.MatchedCount == 1;
+        return await UpdateRunning(runId, update, cancellationToken);
     }
+
+    public async Task<bool> FinishDelete(
+        string runId,
+        StagingRunStatus status,
+        DeleteCounts? delete,
+        StagingRunError? error,
+        CancellationToken cancellationToken
+    ) => await UpdateRunning(runId, Ended(status, error).Set(x => x.Delete, delete), cancellationToken);
 
     public async Task<StagingRun?> Get(string runId, CancellationToken cancellationToken) =>
         await Collection.Find(s_filter.Eq(x => x.Id, runId)).FirstOrDefaultAsync(cancellationToken);
@@ -148,6 +169,25 @@ public sealed class StagingRunStore(
                 }
             ),
         ];
+
+    private UpdateDefinition<StagingRun> Ended(StagingRunStatus status, StagingRunError? error)
+    {
+        if (status == StagingRunStatus.Running)
+            throw new ArgumentOutOfRangeException(nameof(status), status, "A run can't finish as running.");
+
+        return s_update.Set(x => x.Status, status).Set(x => x.FinishedAt, Now()).Set(x => x.Error, error);
+    }
+
+    private async Task<bool> UpdateRunning(
+        string runId,
+        UpdateDefinition<StagingRun> update,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = await Collection.UpdateOneAsync(Running(runId), update, cancellationToken: cancellationToken);
+
+        return result.MatchedCount == 1;
+    }
 
     private static FilterDefinition<StagingRun> Running(string runId) =>
         s_filter.Eq(x => x.Id, runId) & s_filter.Eq(x => x.Status, StagingRunStatus.Running);

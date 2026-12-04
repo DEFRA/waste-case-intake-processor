@@ -65,6 +65,7 @@ public class AdminAccessApplicationTests
             {
                 (HttpMethod.Post, "/admin/csoc-import/extract"),
                 (HttpMethod.Get, "/admin/csoc-import/runs/any-run"),
+                (HttpMethod.Delete, "/admin/csoc-import/staging"),
             }
         )
         foreach (var header in new[] { AdminTestHost.Basic("admin", secret), null })

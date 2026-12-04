@@ -73,20 +73,10 @@ public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObli
             query.Append("&registrationType=").Append(registrationType.ToString());
 
         if (search.Country is { } country)
-            query.Append("&country=").Append(CountryCode(country));
+            query.Append("&country=").Append(BusinessCountryCodes.For(country));
 
         return query.ToString();
     }
-
-    private static string CountryCode(BusinessCountry country) =>
-        country switch
-        {
-            BusinessCountry.England => "GB-ENG",
-            BusinessCountry.NorthernIreland => "GB-NIR",
-            BusinessCountry.Scotland => "GB-SCT",
-            BusinessCountry.Wales => "GB-WLS",
-            _ => throw new ArgumentOutOfRangeException(nameof(country), country, "Unknown business country"),
-        };
 
     private HttpRequestMessage CreateRequest(string path)
     {

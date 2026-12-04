@@ -90,6 +90,53 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
+    public async Task Extract_tallies_every_declaration_it_reads_including_older_and_invalid_ones()
+    {
+        Respond(
+            Declarations.Of(
+                total: 3,
+                page: 1,
+                Valid("a", 1, "Accepted"),
+                """{ "id": "b", "version": 1, "status": "Cancelled" }""",
+                Valid("c", 1, "Submitted")
+            )
+        );
+        _cases
+            .Upsert(Arg.Any<StagedCaseWrite>(), Arg.Any<CancellationToken>())
+            .Returns(StagingUpsertOutcome.Older, StagingUpsertOutcome.Inserted, StagingUpsertOutcome.Inserted);
+
+        var counts = await Extract();
+
+        var tallies = counts.Tallies!;
+        Assert.Equal(1, tallies["status"]["Accepted"]);
+        Assert.Equal(1, tallies["status"]["Cancelled"]);
+        Assert.Equal(1, tallies["status"]["Submitted"]);
+        Assert.Equal(2, tallies["regulator"]["Environment Agency"]);
+        Assert.Equal(1, tallies["regulator"]["missing"]);
+        Assert.Equal(3, tallies["obligationYear"].Values.Sum());
+        Assert.Equal(1, Assert.Single(tallies["invalidStatus"], count => count.Key == "Cancelled").Value);
+        Assert.Single(tallies["invalidStatus"]);
+    }
+
+    [Fact]
+    public async Task Extract_saves_the_tallies_so_far_with_the_counts_each_time_it_renews_the_lease()
+    {
+        Respond(Declarations.Page(100, 150, 1), Declarations.Page(50, 150, 2));
+
+        await Extract();
+
+        var saved = _runs
+            .ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.RenewLease))
+            .Select(call => (ExtractCounts)call.GetArguments()[1]!)
+            .ToList();
+        Assert.Equal(
+            [0, 100, 150],
+            saved.Select(counts => counts.Tallies?["status"].GetValueOrDefault("Submitted") ?? 0)
+        );
+    }
+
+    [Fact]
     public async Task Extract_after_a_complete_read_renews_the_lease_and_marks_the_cases_it_did_not_see()
     {
         Respond(Declarations.Page(3, total: 3));
@@ -176,8 +223,12 @@ public class DeclarationExtractorTests
                 Invalid = 3,
                 DeletedInSource = 0,
             },
-            counts
+            counts with
+            {
+                Tallies = null,
+            }
         );
+        Assert.Equal(3, counts.Tallies!["status"]["Submitted"]);
     }
 
     [Fact]

@@ -226,6 +226,7 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
                 { "invalid", 0 },
                 { "deletedInSource", BsonNull.Value },
                 { "stoppedAtPageLimit", false },
+                { "tallies", BsonNull.Value },
             },
             document["extract"].AsBsonDocument
         );
@@ -339,6 +340,158 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task Finish_stores_the_tallies_by_dimension_and_value_and_reads_them_back()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        var tallies = new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal)
+        {
+            ["status"] = new Dictionary<string, int>(StringComparer.Ordinal) { ["Accepted"] = 2, ["missing"] = 1 },
+            ["obligationYear"] = new Dictionary<string, int>(StringComparer.Ordinal) { ["2026"] = 3 },
+            ["regulator"] = new Dictionary<string, int>(StringComparer.Ordinal),
+        };
+
+        await store.Finish(
+            run!.Id,
+            StagingRunStatus.Succeeded,
+            Counts() with
+            {
+                Tallies = tallies,
+            },
+            error: null,
+            Token
+        );
+
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(
+            new BsonDocument
+            {
+                {
+                    "status",
+                    new BsonDocument { { "Accepted", 2 }, { "missing", 1 } }
+                },
+                { "obligationYear", new BsonDocument("2026", 3) },
+                { "regulator", new BsonDocument() },
+            },
+            document["extract"]["tallies"].AsBsonDocument
+        );
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(2, stored!.Extract!.Tallies!["status"]["Accepted"]);
+        Assert.Equal(3, stored.Extract.Tallies["obligationYear"]["2026"]);
+        Assert.Empty(stored.Extract.Tallies["regulator"]);
+    }
+
+    [Fact]
+    public async Task SaveCheck_while_running_stores_the_check_and_reads_it_back()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var saved = await store.SaveCheck(run!.Id, Check(), Token);
+
+        Assert.True(saved);
+        var document = Assert.Single(await RawDocuments());
+        Assert.False(document["check"]["allMatch"].AsBoolean);
+        Assert.Equal(
+            new BsonDocument
+            {
+                { "dimension", "status" },
+                { "value", "Accepted" },
+                { "expected", 5 },
+                { "actual", 4 },
+                { "match", false },
+            },
+            document["check"]["rows"][0].AsBsonDocument
+        );
+        var stored = (await store.Get(run.Id, Token))!.Check!;
+        Assert.Equal(Check().Rows, stored.Rows);
+        Assert.Equal(3, stored.Staged.Cases);
+        Assert.Equal(2, stored.Staged.State["ACCEPTED"]);
+        Assert.Equal(["a", "b"], stored.InvalidIds["missing-created"].Ids);
+        Assert.True(stored.InvalidIds["missing-created"].Truncated);
+        Assert.Equal(StagingRunStatus.Running, (await store.Get(run.Id, Token))!.Status);
+    }
+
+    [Fact]
+    public async Task SaveCheck_when_the_run_is_no_longer_running_saves_nothing()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.Finish(run!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+
+        Assert.False(await store.SaveCheck(run.Id, Check(), Token));
+        Assert.Null((await store.Get(run.Id, Token))!.Check);
+    }
+
+    [Fact]
+    public async Task FinishDelete_stores_the_status_the_delete_counts_and_end_time_and_frees_the_lock()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+        _clock.Advance(TimeSpan.FromSeconds(2));
+
+        var finished = await store.FinishDelete(
+            run!.Id,
+            StagingRunStatus.Succeeded,
+            new DeleteCounts { Cases = 241 },
+            error: null,
+            Token
+        );
+
+        Assert.True(finished);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("delete", document["kind"].AsString);
+        Assert.Equal("Succeeded", document["status"].AsString);
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, document["finishedAt"].ToUniversalTime());
+        Assert.Equal(new BsonDocument("cases", 241), document["delete"].AsBsonDocument);
+        Assert.Equal(BsonNull.Value, document.GetValue("extract", BsonNull.Value));
+        Assert.Equal(BsonNull.Value, document.GetValue("error", BsonNull.Value));
+        Assert.NotNull(await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token));
+    }
+
+    [Fact]
+    public async Task FinishDelete_when_failed_stores_the_error_without_counts()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+
+        await store.FinishDelete(
+            run!.Id,
+            StagingRunStatus.Failed,
+            delete: null,
+            new StagingRunError { Type = "TimeoutException" },
+            Token
+        );
+
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Failed, stored!.Status);
+        Assert.Equal("TimeoutException", stored.Error!.Type);
+        Assert.Null(stored.Delete);
+    }
+
+    [Fact]
+    public async Task FinishDelete_when_the_run_is_no_longer_running_changes_nothing()
+    {
+        var store = CreateStore();
+        var abandoned = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var finished = await store.FinishDelete(
+            abandoned!.Id,
+            StagingRunStatus.Succeeded,
+            new DeleteCounts { Cases = 1 },
+            error: null,
+            Token
+        );
+
+        Assert.False(finished);
+        var stored = await store.Get(abandoned.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Null(stored.Delete);
+    }
+
+    [Fact]
     public async Task Creating_the_store_creates_the_lock_index()
     {
         CreateStore();
@@ -372,6 +525,30 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
             Updated = 30,
             Unchanged = 10,
             StoppedAtPageLimit = false,
+        };
+
+    private static StagingCheck Check() =>
+        new()
+        {
+            AllMatch = false,
+            Rows = [StagingCheckRow.Of("status", "Accepted", 5, 4), StagingCheckRow.Of("staged", "cases", 3, 3)],
+            Staged = new StagedRunCounts
+            {
+                Cases = 3,
+                Status = new Dictionary<string, int> { ["Pending"] = 2, ["Invalid"] = 1 },
+                State = new Dictionary<string, int> { ["ACCEPTED"] = 2 },
+                InvalidReason = new Dictionary<string, int> { ["missing-created"] = 1 },
+                Nation = new Dictionary<string, int> { ["ENGLAND"] = 2 },
+            },
+            InvalidIds = new Dictionary<string, StagedIdList>
+            {
+                ["missing-created"] = new()
+                {
+                    Count = 3,
+                    Ids = ["a", "b"],
+                    Truncated = true,
+                },
+            },
         };
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
