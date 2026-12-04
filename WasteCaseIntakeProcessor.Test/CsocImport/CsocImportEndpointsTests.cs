@@ -41,7 +41,8 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         const string empty = """{ "complianceDeclarations": [], "total": 0, "page": 1, "pageSize": 100 }""";
         var handler = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.OK, empty)
-            .RespondWith(HttpStatusCode.OK, empty);
+            .RespondWith(HttpStatusCode.OK, empty)
+            .RespondToFilteredSearches(uri => Totals(uri));
         await using var factory = CreateFactory(services =>
             services
                 .AddHttpClient<IWasteObligationsClient, WasteObligationsClient>()
@@ -75,7 +76,10 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
     {
         var handler = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
-            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"));
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondToFilteredSearches(uri =>
+                Totals(uri, ("status=Submitted", 2), ("registrationType=DirectProducer", 2))
+            );
         await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
 
         var runId = await StartExtract(factory);
@@ -97,6 +101,13 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         Assert.Equal(2, tallies.GetProperty("status").GetProperty("Submitted").GetInt32());
         Assert.Equal(2, tallies.GetProperty("regulator").GetProperty("Environment Agency").GetInt32());
         Assert.Equal(2, tallies.GetProperty("country").GetProperty("missing").GetInt32());
+        var check = run.GetProperty("check");
+        Assert.True(check.GetProperty("allMatch").GetBoolean());
+        // total; 3 statuses, 2 types and 4 countries with an "other" row each; no years read, so only "other"; staged.
+        Assert.Equal(15, check.GetProperty("rows").GetArrayLength());
+        Assert.Equal(2, check.GetProperty("staged").GetProperty("state").GetProperty("SUBMITTED").GetInt32());
+        Assert.Equal(2, check.GetProperty("staged").GetProperty("nation").GetProperty("ENGLAND").GetInt32());
+        Assert.Empty(check.GetProperty("invalidIds").EnumerateObject());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
 
         var staged = await StagedCases();
@@ -114,7 +125,8 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted", secondVersion: 2))
-            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted", secondVersion: 2));
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted", secondVersion: 2))
+            .RespondToFilteredSearches(uri => Totals(uri));
         await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
 
         await WaitForRunToEnd(factory, await StartExtract(factory));
@@ -145,7 +157,8 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, Page(Declaration("aaa", "Submitted")))
-            .RespondWith(HttpStatusCode.OK, Page(Declaration("aaa", "Submitted")));
+            .RespondWith(HttpStatusCode.OK, Page(Declaration("aaa", "Submitted")))
+            .RespondToFilteredSearches(uri => Totals(uri));
         await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
 
         await WaitForRunToEnd(factory, await StartExtract(factory));
@@ -162,7 +175,8 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
     {
         var wasteObligations = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
-            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"));
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondToFilteredSearches(uri => Totals(uri));
         var caseManagement = new StubHttpMessageHandler();
         await using var factory = CreateFactory(services =>
         {
@@ -305,6 +319,7 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
                 "finishedAt",
                 "extract",
                 "delete",
+                "check",
                 "error",
             ],
             body.RootElement.EnumerateObject().Select(property => property.Name)
@@ -377,7 +392,8 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
-            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"));
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondToFilteredSearches(uri => Totals(uri));
         await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
         await WaitForRunToEnd(factory, await StartExtract(factory));
 
@@ -566,6 +582,9 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
             }
             """;
 
+    private static string EmptyPage(int total) =>
+        $$"""{ "complianceDeclarations": [], "total": {{total}}, "page": 1, "pageSize": 1 }""";
+
     // A declaration that becomes a case, with personal data (a submitter name, emails) the run must not show.
     private static string Declaration(string id, string status, int version = 1) =>
         $$"""
@@ -587,6 +606,10 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         services
             .AddHttpClient<IWasteObligationsClient, WasteObligationsClient>()
             .ConfigurePrimaryHttpMessageHandler(() => handler);
+
+    // Waste Obligations' total for a filtered search (the check): the given filter's total, else 0.
+    private static string Totals(Uri uri, params (string Filter, int Total)[] totals) =>
+        EmptyPage(totals.FirstOrDefault(total => uri.Query.Contains(total.Filter, StringComparison.Ordinal)).Total);
 
     private static async Task<string> StartExtract(WebApplicationFactory<Program> factory)
     {

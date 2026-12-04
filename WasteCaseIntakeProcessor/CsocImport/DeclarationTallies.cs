@@ -6,7 +6,7 @@ namespace WasteCaseIntakeProcessor.CsocImport;
 
 /// <summary>
 /// Counts the declarations a run reads, per dimension and value, for the check against Waste Obligations' own totals.
-/// A value Waste Obligations can filter by is counted as it is sent; anything else is counted as unknown, and a missing
+/// A value Waste Obligations can filter by is counted as Waste Obligations stores it (a country by its code); anything else is counted as unknown, and a missing
 /// value as missing, so the counts stay bounded and hold no free text.
 /// </summary>
 public sealed class DeclarationTallies
@@ -22,7 +22,7 @@ public sealed class DeclarationTallies
 
     private static readonly string[] s_statuses = Enum.GetNames<ComplianceDeclarationStatus>();
     private static readonly string[] s_registrationTypes = Enum.GetNames<RegistrationType>();
-    private static readonly string[] s_countries = Enum.GetNames<BusinessCountry>();
+    private static readonly string[] s_countries = [.. BusinessCountryCodes.All];
 
     private readonly Dictionary<string, Dictionary<string, int>> _counts = new(StringComparer.Ordinal)
     {

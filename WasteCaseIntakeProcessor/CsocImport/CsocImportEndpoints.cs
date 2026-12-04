@@ -193,6 +193,7 @@ public static class CsocImportEndpoints
         DateTime? FinishedAt,
         ExtractCounts? Extract,
         DeleteCounts? Delete,
+        StagingCheck? Check,
         StagingRunError? Error
     )
     {
@@ -207,6 +208,7 @@ public static class CsocImportEndpoints
                 run.FinishedAt,
                 run.Extract,
                 run.Delete,
+                run.Check,
                 run.Error
             );
     }

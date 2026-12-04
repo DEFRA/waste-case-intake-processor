@@ -6,7 +6,8 @@ namespace WasteCaseIntakeProcessor.CsocImport;
 
 /// <summary>
 /// Runs the extract runs started from the admin endpoint on this instance, one at a time, after start-up is
-/// complete, and records each run's outcome in its run record. Logs one summary per run. Errors are logged with the
+/// complete, checks each complete read against Waste Obligations' own totals, and records each run's outcome in its run
+/// record. Logs one summary per run. Errors are logged with the
 /// exception; the Waste Obligations client's errors carry the status code, never the response body.
 /// </summary>
 public sealed class ExtractBackgroundService(
@@ -35,14 +36,31 @@ public sealed class ExtractBackgroundService(
         using var stopHeartbeat = new CancellationTokenSource();
         var lease = new LeaseState();
         var heartbeat = KeepLease(scope, run, lease, running, stopHeartbeat.Token);
+        var step = StagingRunStep.Extract;
         try
         {
             ExtractCounts counts;
+            StagingCheck? check = null;
             try
             {
                 counts = await scope
                     .ServiceProvider.GetRequiredService<IDeclarationExtractor>()
                     .Extract(run.RunId, progress, running.Token);
+
+                // Under the heartbeat, like the read: only a complete read is checked.
+                if (DeclarationExtractor.IncompleteReason(counts) is null)
+                {
+                    step = StagingRunStep.Check;
+                    check = await scope
+                        .ServiceProvider.GetRequiredService<IDeclarationCheck>()
+                        .Check(run.RunId, counts, running.Token);
+                    if (
+                        !await scope
+                            .ServiceProvider.GetRequiredService<IStagingRunStore>()
+                            .SaveCheck(run.RunId, check, running.Token)
+                    )
+                        throw new StagingRunLostException(run.RunId);
+                }
             }
             finally
             {
@@ -53,7 +71,7 @@ public sealed class ExtractBackgroundService(
             var incomplete = DeclarationExtractor.IncompleteReason(counts);
             var status = incomplete is null ? StagingRunStatus.Succeeded : StagingRunStatus.Incomplete;
             if (await Record(scope, run, status, counts, error: null))
-                LogFinished(run, counts, incomplete, duration.ElapsedMilliseconds);
+                LogFinished(run, counts, check, incomplete, duration.ElapsedMilliseconds);
         }
         catch (Exception exception) when (exception is StagingRunLostException || lease.Lost)
         {
@@ -81,8 +99,9 @@ public sealed class ExtractBackgroundService(
             // The Waste Obligations client's errors carry the status code, never the response body.
             logger.LogError(
                 exception,
-                "CSoC extract run {RunId} failed after {DurationMs} ms: {ErrorType}, status {StatusCode}",
+                "CSoC extract run {RunId} failed at {Step} after {DurationMs} ms: {ErrorType}, status {StatusCode}",
                 run.RunId,
+                step,
                 duration.ElapsedMilliseconds,
                 exception.GetType().Name,
                 statusCode
@@ -92,7 +111,12 @@ public sealed class ExtractBackgroundService(
                 run,
                 StagingRunStatus.Failed,
                 progress.Latest,
-                new StagingRunError { Type = exception.GetType().Name, StatusCode = statusCode }
+                new StagingRunError
+                {
+                    Type = exception.GetType().Name,
+                    StatusCode = statusCode,
+                    Step = step,
+                }
             );
         }
     }
@@ -175,7 +199,13 @@ public sealed class ExtractBackgroundService(
         }
     }
 
-    private void LogFinished(ExtractRun run, ExtractCounts counts, string? incomplete, long durationMs)
+    private void LogFinished(
+        ExtractRun run,
+        ExtractCounts counts,
+        StagingCheck? check,
+        string? incomplete,
+        long durationMs
+    )
     {
         if (incomplete is not null)
         {
@@ -213,6 +243,19 @@ public sealed class ExtractBackgroundService(
                 counts.Invalid,
                 counts.DeletedInSource,
                 durationMs
+            );
+
+        // A difference is a finding, not a failure: the run has succeeded and the rows are on its record.
+        if (check is { AllMatch: false } && logger.IsEnabled(LogLevel.Warning))
+            logger.LogWarning(
+                "CSoC extract run {RunId} check found differences: {Differences}",
+                run.RunId,
+                string.Join(
+                    "; ",
+                    check
+                        .Rows.Where(row => !row.Match)
+                        .Select(row => $"{row.Dimension} {row.Value}: expected {row.Expected}, found {row.Actual}")
+                )
             );
     }
 

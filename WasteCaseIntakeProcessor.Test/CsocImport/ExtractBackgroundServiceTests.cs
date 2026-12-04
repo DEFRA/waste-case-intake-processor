@@ -27,6 +27,7 @@ public class ExtractBackgroundServiceTests
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
     private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
+    private readonly IDeclarationCheck _check = Substitute.For<IDeclarationCheck>();
     private readonly ExtractRuns _runs = new();
     private readonly LogCapture<ExtractBackgroundService> _log = new();
 
@@ -41,6 +42,10 @@ public class ExtractBackgroundServiceTests
                 Arg.Any<CancellationToken>()
             )
             .Returns(true);
+        _store.SaveCheck(Arg.Any<string>(), Arg.Any<StagingCheck>(), Arg.Any<CancellationToken>()).Returns(true);
+        _check
+            .Check(Arg.Any<string>(), Arg.Any<ExtractCounts>(), Arg.Any<CancellationToken>())
+            .Returns(Check(allMatch: true));
     }
 
     [Fact]
@@ -113,6 +118,115 @@ public class ExtractBackgroundServiceTests
     }
 
     [Fact]
+    public async Task Run_when_the_read_is_complete_checks_it_and_saves_the_check_before_recording_success()
+    {
+        ExtractReturns(s_counts);
+        var check = Check(allMatch: true);
+        _check.Check("run-1", s_counts, Arg.Any<CancellationToken>()).Returns(check);
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        Received.InOrder(() =>
+        {
+            _store.SaveCheck("run-1", check, Arg.Any<CancellationToken>());
+            _store.Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
+        });
+        Assert.DoesNotContain(_log.Entries, entry => entry.Level == LogLevel.Warning);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_read_is_incomplete_doesnt_check_it()
+    {
+        ExtractReturns(s_counts with { TotalAtEnd = 251 });
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _check.DidNotReceiveWithAnyArgs().Check(default!, default!, TestContext.Current.CancellationToken);
+        await _store.DidNotReceiveWithAnyArgs().SaveCheck(default!, default!, TestContext.Current.CancellationToken);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_check_finds_differences_still_succeeds_and_logs_a_warning_naming_them()
+    {
+        ExtractReturns(s_counts);
+        _check
+            .Check("run-1", s_counts, Arg.Any<CancellationToken>())
+            .Returns(Check(allMatch: false, StagingCheckRow.Of("status", "Accepted", 5, 4)));
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Warning), "the warning");
+        await _store
+            .Received(1)
+            .Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
+        var warning = Assert.Single(_log.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("run-1", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("status Accepted: expected 5, found 4", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("staged cases", warning.Message, StringComparison.Ordinal);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_check_fails_records_a_failure_at_the_check_step_with_the_read_counts()
+    {
+        _extractor
+            .Extract("run-1", Arg.Any<IProgress<ExtractCounts>?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                call.Arg<IProgress<ExtractCounts>?>()!.Report(s_counts);
+                return s_counts;
+            });
+        _check
+            .Check("run-1", s_counts, Arg.Any<CancellationToken>())
+            .Returns<StagingCheck>(_ =>
+                throw new HttpRequestException("unavailable", null, HttpStatusCode.ServiceUnavailable)
+            );
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the failure to be recorded");
+        await _store
+            .Received(1)
+            .Finish(
+                "run-1",
+                StagingRunStatus.Failed,
+                s_counts,
+                new StagingRunError
+                {
+                    Type = "HttpRequestException",
+                    StatusCode = 503,
+                    Step = "check",
+                },
+                Arg.Any<CancellationToken>()
+            );
+        Assert.Contains("failed at check", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_saving_the_check_finds_the_run_taken_over_records_nothing()
+    {
+        ExtractReturns(s_counts);
+        _store.SaveCheck("run-1", Arg.Any<StagingCheck>(), Arg.Any<CancellationToken>()).Returns(false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new ExtractRun("run-1", "operator"));
+
+        await Eventually.True(() => _log.Entries.Count == 1, "the warning");
+        Assert.Contains("another run has taken over", _log.Entries[0].Message, StringComparison.Ordinal);
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task Run_when_waste_obligations_fails_records_the_failure_with_the_counts_so_far()
     {
         var soFar = new ExtractCounts
@@ -145,7 +259,12 @@ public class ExtractBackgroundServiceTests
                 "run-1",
                 StagingRunStatus.Failed,
                 soFar,
-                new StagingRunError { Type = "HttpRequestException", StatusCode = 500 },
+                new StagingRunError
+                {
+                    Type = "HttpRequestException",
+                    StatusCode = 500,
+                    Step = "extract",
+                },
                 Arg.Any<CancellationToken>()
             );
         var error = Assert.Single(_log.Entries);
@@ -174,7 +293,7 @@ public class ExtractBackgroundServiceTests
                 "run-1",
                 StagingRunStatus.Failed,
                 null,
-                new StagingRunError { Type = "TaskCanceledException" },
+                new StagingRunError { Type = "TaskCanceledException", Step = "extract" },
                 Arg.Any<CancellationToken>()
             );
         Assert.IsType<TaskCanceledException>(Assert.Single(_log.Entries).Exception);
@@ -377,6 +496,22 @@ public class ExtractBackgroundServiceTests
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    private static StagingCheck Check(bool allMatch, params StagingCheckRow[] differences) =>
+        new()
+        {
+            AllMatch = allMatch,
+            Rows = [StagingCheckRow.Of("staged", "cases", 250, 250), .. differences],
+            Staged = new StagedRunCounts
+            {
+                Cases = 250,
+                Status = new Dictionary<string, int>(),
+                State = new Dictionary<string, int>(),
+                InvalidReason = new Dictionary<string, int>(),
+                Nation = new Dictionary<string, int>(),
+            },
+            InvalidIds = new Dictionary<string, StagedIdList>(),
+        };
+
     private void RenewLeaseReturns(bool renewed) =>
         _store.RenewLease(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(renewed);
 
@@ -399,7 +534,11 @@ public class ExtractBackgroundServiceTests
             startup.MarkStarted();
         }
 
-        var provider = new ServiceCollection().AddSingleton(_extractor).AddSingleton(_store).BuildServiceProvider();
+        var provider = new ServiceCollection()
+            .AddSingleton(_extractor)
+            .AddSingleton(_store)
+            .AddSingleton(_check)
+            .BuildServiceProvider();
         var service = new ExtractBackgroundService(
             startup,
             _runs,

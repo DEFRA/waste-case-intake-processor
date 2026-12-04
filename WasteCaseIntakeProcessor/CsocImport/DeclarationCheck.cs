@@ -1,0 +1,160 @@
+using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Services.WasteObligations;
+using WasteCaseIntakeProcessor.Staging;
+
+namespace WasteCaseIntakeProcessor.CsocImport;
+
+public interface IDeclarationCheck
+{
+    /// <summary>
+    /// The first check of a complete extract: Waste Obligations' own totals against what the run read, what it read
+    /// against what it staged, the staged cases broken down, and the invalid cases' ids. Only reads.
+    /// </summary>
+    Task<StagingCheck> Check(string runId, ExtractCounts counts, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Asks Waste Obligations for its totals (page size 1) with each filter it supports, one at a time: each status,
+/// registration type and country, and each obligation year the run read. Each dimension also gets an <c>other</c> row:
+/// the total less the filtered totals, against the run's missing and unknown values. Waste Obligations can't filter by
+/// regulator, so regulators are only counted on the run.
+/// </summary>
+public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCaseStore cases) : IDeclarationCheck
+{
+    /// <summary>The most ids listed per invalid reason; the count is always exact.</summary>
+    public const int MaxIds = 1000;
+
+    private const string Other = "other";
+
+    public async Task<StagingCheck> Check(string runId, ExtractCounts counts, CancellationToken cancellationToken)
+    {
+        var total =
+            counts.TotalAtEnd ?? throw new InvalidOperationException("The check needs a complete read's total.");
+        var tallies = counts.Tallies ?? new Dictionary<string, IReadOnlyDictionary<string, int>>();
+        var rows = new List<StagingCheckRow> { StagingCheckRow.Of("total", "all", total, counts.Fetched) };
+
+        await Compare(
+            rows,
+            DeclarationTallies.Status,
+            total,
+            tallies,
+            Enum.GetValues<ComplianceDeclarationStatus>()
+                .Select(status =>
+                    (
+                        status.ToString(),
+                        new ComplianceDeclarationSearch
+                        {
+                            Page = 1,
+                            PageSize = 1,
+                            Status = status,
+                        }
+                    )
+                ),
+            cancellationToken
+        );
+        await Compare(
+            rows,
+            DeclarationTallies.RegistrationType,
+            total,
+            tallies,
+            Enum.GetValues<RegistrationType>()
+                .Select(type =>
+                    (
+                        type.ToString(),
+                        new ComplianceDeclarationSearch
+                        {
+                            Page = 1,
+                            PageSize = 1,
+                            RegistrationType = type,
+                        }
+                    )
+                ),
+            cancellationToken
+        );
+        await Compare(
+            rows,
+            DeclarationTallies.Country,
+            total,
+            tallies,
+            Enum.GetValues<BusinessCountry>()
+                .Select(country =>
+                    (
+                        BusinessCountryCodes.For(country),
+                        new ComplianceDeclarationSearch
+                        {
+                            Page = 1,
+                            PageSize = 1,
+                            Country = country,
+                        }
+                    )
+                ),
+            cancellationToken
+        );
+        await Compare(
+            rows,
+            DeclarationTallies.ObligationYear,
+            total,
+            tallies,
+            YearsRead(tallies)
+                .Select(year =>
+                    (
+                        year.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        new ComplianceDeclarationSearch
+                        {
+                            Page = 1,
+                            PageSize = 1,
+                            ObligationYear = year,
+                        }
+                    )
+                ),
+            cancellationToken
+        );
+
+        var staged = await cases.CountRun(CsocCaseIntakeMapper.CaseType, runId, cancellationToken);
+        rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched, staged.Cases));
+
+        return new StagingCheck
+        {
+            AllMatch = rows.TrueForAll(row => row.Match),
+            Rows = rows,
+            Staged = staged,
+            InvalidIds = await cases.InvalidIds(CsocCaseIntakeMapper.CaseType, MaxIds, cancellationToken),
+        };
+    }
+
+    private async Task Compare(
+        List<StagingCheckRow> rows,
+        string dimension,
+        int total,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies,
+        IEnumerable<(string Value, ComplianceDeclarationSearch Search)> filters,
+        CancellationToken cancellationToken
+    )
+    {
+        var read = tallies.GetValueOrDefault(dimension) ?? new Dictionary<string, int>();
+        var filtered = 0;
+        foreach (var (value, search) in filters)
+        {
+            var sourceTotal = (await client.SearchComplianceDeclarations(search, cancellationToken)).Total;
+            filtered += sourceTotal;
+            rows.Add(StagingCheckRow.Of(dimension, value, sourceTotal, read.GetValueOrDefault(value)));
+        }
+
+        rows.Add(
+            StagingCheckRow.Of(
+                dimension,
+                Other,
+                total - filtered,
+                read.GetValueOrDefault(DeclarationTallies.Missing) + read.GetValueOrDefault(DeclarationTallies.Unknown)
+            )
+        );
+    }
+
+    private static IEnumerable<int> YearsRead(IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies) =>
+        (tallies.GetValueOrDefault(DeclarationTallies.ObligationYear) ?? new Dictionary<string, int>())
+            .Keys.Select(value =>
+                int.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var year) ? year : (int?)null
+            )
+            .OfType<int>()
+            .Order();
+}

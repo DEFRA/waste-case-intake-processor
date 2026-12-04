@@ -382,6 +382,48 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task SaveCheck_while_running_stores_the_check_and_reads_it_back()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var saved = await store.SaveCheck(run!.Id, Check(), Token);
+
+        Assert.True(saved);
+        var document = Assert.Single(await RawDocuments());
+        Assert.False(document["check"]["allMatch"].AsBoolean);
+        Assert.Equal(
+            new BsonDocument
+            {
+                { "dimension", "status" },
+                { "value", "Accepted" },
+                { "expected", 5 },
+                { "actual", 4 },
+                { "match", false },
+            },
+            document["check"]["rows"][0].AsBsonDocument
+        );
+        var stored = (await store.Get(run.Id, Token))!.Check!;
+        Assert.Equal(Check().Rows, stored.Rows);
+        Assert.Equal(3, stored.Staged.Cases);
+        Assert.Equal(2, stored.Staged.State["ACCEPTED"]);
+        Assert.Equal(["a", "b"], stored.InvalidIds["missing-created"].Ids);
+        Assert.True(stored.InvalidIds["missing-created"].Truncated);
+        Assert.Equal(StagingRunStatus.Running, (await store.Get(run.Id, Token))!.Status);
+    }
+
+    [Fact]
+    public async Task SaveCheck_when_the_run_is_no_longer_running_saves_nothing()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.Finish(run!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+
+        Assert.False(await store.SaveCheck(run.Id, Check(), Token));
+        Assert.Null((await store.Get(run.Id, Token))!.Check);
+    }
+
+    [Fact]
     public async Task FinishDelete_stores_the_status_the_delete_counts_and_end_time_and_frees_the_lock()
     {
         var store = CreateStore();
@@ -483,6 +525,30 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
             Updated = 30,
             Unchanged = 10,
             StoppedAtPageLimit = false,
+        };
+
+    private static StagingCheck Check() =>
+        new()
+        {
+            AllMatch = false,
+            Rows = [StagingCheckRow.Of("status", "Accepted", 5, 4), StagingCheckRow.Of("staged", "cases", 3, 3)],
+            Staged = new StagedRunCounts
+            {
+                Cases = 3,
+                Status = new Dictionary<string, int> { ["Pending"] = 2, ["Invalid"] = 1 },
+                State = new Dictionary<string, int> { ["ACCEPTED"] = 2 },
+                InvalidReason = new Dictionary<string, int> { ["missing-created"] = 1 },
+                Nation = new Dictionary<string, int> { ["ENGLAND"] = 2 },
+            },
+            InvalidIds = new Dictionary<string, StagedIdList>
+            {
+                ["missing-created"] = new()
+                {
+                    Count = 3,
+                    Ids = ["a", "b"],
+                    Truncated = true,
+                },
+            },
         };
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;

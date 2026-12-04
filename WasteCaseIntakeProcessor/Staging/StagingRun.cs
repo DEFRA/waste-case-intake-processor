@@ -43,6 +43,9 @@ public sealed record StagingRun
     /// <summary>A delete run's counts, once it has succeeded.</summary>
     public DeleteCounts? Delete { get; init; }
 
+    /// <summary>A complete extract's first check, once it has run.</summary>
+    public StagingCheck? Check { get; init; }
+
     /// <summary>Why a <see cref="StagingRunStatus.Failed"/> run failed.</summary>
     public StagingRunError? Error { get; init; }
 }
@@ -71,6 +74,14 @@ public static class StagingRunKind
     public const string Extract = "extract";
 
     public const string Delete = "delete";
+}
+
+/// <summary>The steps of an extract run, as a failure records them.</summary>
+public static class StagingRunStep
+{
+    public const string Extract = "extract";
+
+    public const string Check = "check";
 }
 
 /// <summary>What a delete run removed from the staging data.</summary>
@@ -121,10 +132,13 @@ public sealed record ExtractCounts
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? Tallies { get; init; }
 }
 
-/// <summary>The error type and, for an HTTP error, its status code. Never a response body.</summary>
+/// <summary>The error type, the step it stopped, and for an HTTP error its status code. Never a response body.</summary>
 public sealed record StagingRunError
 {
     public required string Type { get; init; }
 
     public int? StatusCode { get; init; }
+
+    /// <summary>The step that failed: <c>extract</c> or <c>check</c>; null for a delete.</summary>
+    public string? Step { get; init; }
 }

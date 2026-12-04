@@ -10,9 +10,9 @@ public class DeclarationTalliesTests
     {
         var tallies = new DeclarationTallies();
 
-        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "England", "Environment Agency"));
-        tallies.Add(Declaration("Accepted", 2026, "ComplianceScheme", "Wales", "Natural Resources Wales"));
-        tallies.Add(Declaration("Accepted", 2025, "DirectProducer", "England", "Environment Agency"));
+        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "GB-ENG", "Environment Agency"));
+        tallies.Add(Declaration("Accepted", 2026, "ComplianceScheme", "GB-WLS", "Natural Resources Wales"));
+        tallies.Add(Declaration("Accepted", 2025, "DirectProducer", "GB-ENG", "Environment Agency"));
 
         var snapshot = tallies.Snapshot();
         Assert.Equal(
@@ -22,7 +22,7 @@ public class DeclarationTalliesTests
         Assert.Equal(Counts(("Accepted", 2), ("Submitted", 1)), snapshot["status"]);
         Assert.Equal(Counts(("2025", 1), ("2026", 2)), snapshot["obligationYear"]);
         Assert.Equal(Counts(("ComplianceScheme", 1), ("DirectProducer", 2)), snapshot["registrationType"]);
-        Assert.Equal(Counts(("England", 2), ("Wales", 1)), snapshot["country"]);
+        Assert.Equal(Counts(("GB-ENG", 2), ("GB-WLS", 1)), snapshot["country"]);
         Assert.Equal(Counts(("Environment Agency", 2), ("Natural Resources Wales", 1)), snapshot["regulator"]);
     }
 
@@ -44,7 +44,7 @@ public class DeclarationTalliesTests
         var tallies = new DeclarationTallies();
 
         tallies.Add(Declaration("submitted", 2026, "directProducer", "France", "Somebody's regulator"));
-        tallies.Add(Declaration("Unsubmitted", 2026, "Other", "england", "Elsewhere"));
+        tallies.Add(Declaration("Unsubmitted", 2026, "Other", "England", "Elsewhere"));
 
         var snapshot = tallies.Snapshot();
         Assert.Equal(Counts(("unknown", 2)), snapshot["status"]);
@@ -59,10 +59,10 @@ public class DeclarationTalliesTests
         var tallies = new DeclarationTallies();
 
         tallies.Add(
-            Declaration("Submitted", 2026, "DirectProducer", "Scotland", " scottish environment protection agency ")
+            Declaration("Submitted", 2026, "DirectProducer", "GB-SCT", " scottish environment protection agency ")
         );
         tallies.Add(
-            Declaration("Submitted", 2026, "DirectProducer", "Scotland", "Scottish Environment Protection Agency")
+            Declaration("Submitted", 2026, "DirectProducer", "GB-SCT", "Scottish Environment Protection Agency")
         );
 
         Assert.Equal(Counts(("Scottish Environment Protection Agency", 2)), tallies.Snapshot()["regulator"]);
@@ -72,10 +72,10 @@ public class DeclarationTalliesTests
     public void Snapshot_is_a_copy_that_later_declarations_dont_change()
     {
         var tallies = new DeclarationTallies();
-        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "England", "Environment Agency"));
+        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "GB-ENG", "Environment Agency"));
 
         var first = tallies.Snapshot();
-        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "England", "Environment Agency"));
+        tallies.Add(Declaration("Submitted", 2026, "DirectProducer", "GB-ENG", "Environment Agency"));
 
         Assert.Equal(Counts(("Submitted", 1)), first["status"]);
         Assert.Equal(Counts(("Submitted", 2)), tallies.Snapshot()["status"]);
