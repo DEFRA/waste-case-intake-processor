@@ -18,6 +18,7 @@ public static class CsocImportEndpoints
 
         import.MapPost("/extract", StartExtract).RequireAuthorization(PolicyNames.Run);
         import.MapGet("/runs/{runId}", GetRun).RequireAuthorization(PolicyNames.Read);
+        import.MapDelete("/staging", DeleteStaging).RequireAuthorization(PolicyNames.Run);
     }
 
     private static async Task<IResult> StartExtract(
@@ -78,6 +79,93 @@ public static class CsocImportEndpoints
             : Results.Ok(RunResponse.From(run));
     }
 
+    // Deletes CSoC's staged cases (personal data) once the import is signed off. Under the case type's lock, as a run
+    // of its own, so it can't race an extract and leaves a record of what was deleted. Run records are kept.
+    private static async Task<IResult> DeleteStaging(HttpContext context, [FromServices] ILoggerFactory loggers)
+    {
+        var startedBy = context.User.FindFirstValue(Claims.ClientId) ?? "unknown";
+        var logger = loggers.CreateLogger(typeof(CsocImportEndpoints));
+        IStagingRunStore runs;
+        StagingRun? run;
+        try
+        {
+            // Not cancelled with the request, as in StartExtract: a run left running holds the lock until its lease lapses.
+            runs = context.RequestServices.GetRequiredService<IStagingRunStore>();
+            run = await runs.TryStart(
+                CsocCaseIntakeMapper.CaseType,
+                StagingRunKind.Delete,
+                startedBy,
+                CancellationToken.None
+            );
+        }
+        catch (Exception exception) when (IsMongoUnavailable(exception))
+        {
+            return StagingUnavailable(context, exception);
+        }
+
+        if (run is null)
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, detail: "A run is already in progress.");
+
+        int deleted;
+        try
+        {
+            deleted = await context
+                .RequestServices.GetRequiredService<IStagingCaseStore>()
+                .DeleteCaseType(CsocCaseIntakeMapper.CaseType, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            await FinishFailed(runs, run.Id, exception, logger);
+            if (IsMongoUnavailable(exception))
+                return StagingUnavailable(context, exception);
+            throw;
+        }
+
+        if (
+            !await runs.FinishDelete(
+                run.Id,
+                StagingRunStatus.Succeeded,
+                new DeleteCounts { Cases = deleted },
+                error: null,
+                CancellationToken.None
+            )
+        )
+            logger.LogWarning("CSoC staging delete run {RunId} was no longer running when it finished", run.Id);
+
+        logger.LogInformation(
+            "CSoC staging delete run {RunId} by {StartedBy} deleted {Cases} staged cases",
+            run.Id,
+            startedBy,
+            deleted
+        );
+
+        return Results.Ok(new { runId = run.Id, cases = deleted });
+    }
+
+    // Best effort: if Mongo is gone, the run stays running until its lease lapses and the next start interrupts it.
+    private static async Task FinishFailed(IStagingRunStore runs, string runId, Exception exception, ILogger logger)
+    {
+        try
+        {
+            await runs.FinishDelete(
+                runId,
+                StagingRunStatus.Failed,
+                delete: null,
+                new StagingRunError { Type = exception.GetType().Name },
+                CancellationToken.None
+            );
+        }
+        catch (Exception finishException) when (IsMongoUnavailable(finishException))
+        {
+            logger.LogWarning(
+                finishException,
+                "CSoC staging delete run {RunId} could not be recorded as failed: {ErrorType}",
+                runId,
+                finishException.GetType().Name
+            );
+        }
+    }
+
     // Server selection gives up with a TimeoutException; the driver's own errors are MongoExceptions.
     private static bool IsMongoUnavailable(Exception exception) => exception is MongoException or TimeoutException;
 
@@ -104,6 +192,7 @@ public static class CsocImportEndpoints
         DateTime StartedAt,
         DateTime? FinishedAt,
         ExtractCounts? Extract,
+        DeleteCounts? Delete,
         StagingRunError? Error
     )
     {
@@ -117,6 +206,7 @@ public static class CsocImportEndpoints
                 run.StartedAt,
                 run.FinishedAt,
                 run.Extract,
+                run.Delete,
                 run.Error
             );
     }

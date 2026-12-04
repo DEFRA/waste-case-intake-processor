@@ -4,7 +4,7 @@ using MongoDB.Bson.Serialization.Attributes;
 namespace WasteCaseIntakeProcessor.Staging;
 
 /// <summary>
-/// One run over a case type's staging data (for now, an extract), as stored in
+/// One run over a case type's staging data (an extract, or a delete), as stored in
 /// <see cref="StagingRunStore.CollectionName"/>. Holds no personal data. While it is <see cref="StagingRunStatus.Running"/>
 /// it is also the case type's lock: only one run per case type can be running, on any instance.
 /// </summary>
@@ -40,6 +40,9 @@ public sealed record StagingRun
     /// </summary>
     public ExtractCounts? Extract { get; init; }
 
+    /// <summary>A delete run's counts, once it has succeeded.</summary>
+    public DeleteCounts? Delete { get; init; }
+
     /// <summary>Why a <see cref="StagingRunStatus.Failed"/> run failed.</summary>
     public StagingRunError? Error { get; init; }
 }
@@ -66,6 +69,15 @@ public enum StagingRunStatus
 public static class StagingRunKind
 {
     public const string Extract = "extract";
+
+    public const string Delete = "delete";
+}
+
+/// <summary>What a delete run removed from the staging data.</summary>
+public sealed record DeleteCounts
+{
+    /// <summary>The case type's staged cases deleted.</summary>
+    public int Cases { get; init; }
 }
 
 /// <summary>What an extract run read and staged. Inserted, updated, unchanged, pending and invalid count cases.</summary>

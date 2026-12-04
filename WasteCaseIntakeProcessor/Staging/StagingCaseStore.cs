@@ -18,6 +18,9 @@ public interface IStagingCaseStore
     /// returns how many there are. Cases a later step has moved on are left alone.
     /// </summary>
     Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken);
+
+    /// <summary>Deletes every staged case of the case type, whatever its status, and returns how many there were.</summary>
+    Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -96,6 +99,13 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         );
 
         return (int)result.MatchedCount;
+    }
+
+    public async Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken)
+    {
+        var result = await Collection.DeleteManyAsync(s_filter.Eq(x => x.CaseType, caseType), cancellationToken);
+
+        return (int)result.DeletedCount;
     }
 
     // An explicit $eq: a plain equality would render { field: { ... } }, which Mongo reads as an operator expression

@@ -282,6 +282,42 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     }
 
     [Fact]
+    public async Task DeleteCaseType_deletes_every_case_of_the_case_type_whatever_its_status_and_no_other()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "pending" }, Token);
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+            {
+                SourceSystemId = "invalid",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "loaded" }, Token);
+        await Collection()
+            .UpdateOneAsync(
+                new BsonDocument("sourceSystemId", "loaded"),
+                new BsonDocument("$set", new BsonDocument("status", "Created")),
+                cancellationToken: Token
+            );
+        await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        var deleted = await store.DeleteCaseType(CaseType, Token);
+
+        Assert.Equal(3, deleted);
+        var left = Assert.Single(await RawDocuments());
+        Assert.Equal("OtherCaseType", left["caseType"].AsString);
+        Assert.Equal(0, await store.DeleteCaseType(CaseType, Token));
+    }
+
+    [Fact]
     public async Task Store_creates_a_unique_index_on_case_type_and_source_id()
     {
         CreateStore();

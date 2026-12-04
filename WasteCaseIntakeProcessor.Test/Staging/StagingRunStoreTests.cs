@@ -339,6 +339,74 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task FinishDelete_stores_the_status_the_delete_counts_and_end_time_and_frees_the_lock()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+        _clock.Advance(TimeSpan.FromSeconds(2));
+
+        var finished = await store.FinishDelete(
+            run!.Id,
+            StagingRunStatus.Succeeded,
+            new DeleteCounts { Cases = 241 },
+            error: null,
+            Token
+        );
+
+        Assert.True(finished);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("delete", document["kind"].AsString);
+        Assert.Equal("Succeeded", document["status"].AsString);
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, document["finishedAt"].ToUniversalTime());
+        Assert.Equal(new BsonDocument("cases", 241), document["delete"].AsBsonDocument);
+        Assert.Equal(BsonNull.Value, document.GetValue("extract", BsonNull.Value));
+        Assert.Equal(BsonNull.Value, document.GetValue("error", BsonNull.Value));
+        Assert.NotNull(await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token));
+    }
+
+    [Fact]
+    public async Task FinishDelete_when_failed_stores_the_error_without_counts()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+
+        await store.FinishDelete(
+            run!.Id,
+            StagingRunStatus.Failed,
+            delete: null,
+            new StagingRunError { Type = "TimeoutException" },
+            Token
+        );
+
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Failed, stored!.Status);
+        Assert.Equal("TimeoutException", stored.Error!.Type);
+        Assert.Null(stored.Delete);
+    }
+
+    [Fact]
+    public async Task FinishDelete_when_the_run_is_no_longer_running_changes_nothing()
+    {
+        var store = CreateStore();
+        var abandoned = await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var finished = await store.FinishDelete(
+            abandoned!.Id,
+            StagingRunStatus.Succeeded,
+            new DeleteCounts { Cases = 1 },
+            error: null,
+            Token
+        );
+
+        Assert.False(finished);
+        var stored = await store.Get(abandoned.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Null(stored.Delete);
+    }
+
+    [Fact]
     public async Task Creating_the_store_creates_the_lock_index()
     {
         CreateStore();

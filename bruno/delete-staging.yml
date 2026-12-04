@@ -1,0 +1,17 @@
+info:
+  name: Delete staging
+  type: http
+  seq: 4
+http:
+  method: DELETE
+  url: "{{baseUrl}}/admin/csoc-import/staging"
+  auth: inherit
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 200) {
+          bru.setVar("runId", res.getBody().runId);
+        }
+settings:
+  encodeUrl: true

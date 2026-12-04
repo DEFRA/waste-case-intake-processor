@@ -135,7 +135,8 @@ just can't authenticate.
 | Route | Role | What it does |
 | --- | --- | --- |
 | `POST /admin/csoc-import/extract` | `admin:run` | Starts an extract run and returns `202` with its `runId`. The run reads every compliance declaration from Waste Obligations in the background (pages of 100, no sort, no filter), works out the case each one becomes (Case Management's request and the decision note, or why it can't be created) and stages it in `stagingCases`, reads Waste Obligations' total again at the end, and records its counts in the run. After a complete read, staged cases not yet loaded whose declaration Waste Obligations no longer has are marked invalid, `deleted-in-source`. The run ends `Incomplete` rather than `Succeeded` if the total changed during the run, the total at the end couldn't be read, the number of declarations read differs from that total, or Waste Obligations kept returning full pages more than 10 pages past its total; an incomplete run must be repeated. `409` if a CSoC run is already in progress on any instance; `503` if the Waste Obligations settings aren't set or the staging database can't be reached. |
-| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run: its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, cases inserted, updated and unchanged, pending and invalid, deleted in Waste Obligations, and whether it stopped at the page limit) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
+| `GET /admin/csoc-import/runs/{runId}` | `admin:read` | The run (an extract or a delete): its status (`Running`, `Succeeded`, `Incomplete`, `Failed` or `Interrupted`), who started it, when it started and finished, its counts (so far while it is running: Waste Obligations' total at start and at end, fetched, pages, cases inserted, updated and unchanged, pending and invalid, deleted in Waste Obligations, and whether it stopped at the page limit; for a delete, the cases deleted) and, if it failed, the error type and status code. `404` for an unknown id; `503` if the staging database can't be reached. |
+| `DELETE /admin/csoc-import/staging` | `admin:run` | Deletes every CSoC case in `stagingCases`, whatever its status, once the import is signed off, and returns `200` with the delete's `runId` and the number of cases deleted. It runs under the same lock as an extract and is recorded as a `delete` run; run records are kept. A later extract stages every declaration again. `409` if a CSoC run is already in progress on any instance; `503` if the staging database can't be reached (the run, if started, is recorded `Failed`). |
 
 Runs are recorded in the `stagingRuns` collection, which is also the lock: only one run per case type can be running, on
 any instance. A running run renews its 5-minute lease every minute, and each time it reads a page; if a renewal finds
@@ -167,7 +168,8 @@ database.
 
 The `stagingCases` collection holds the cases an import expects to create (for CSoC, one per Waste Obligations
 declaration), one per case type and source id: Case Management's request and the decision note, or why the case can't
-be created. It holds personal data; deleting a case type's cases after its import is signed off is not built yet.
+be created. It holds personal data: delete a case type's cases once its import is signed off
+(`DELETE /admin/csoc-import/staging` for CSoC).
 
 ## Testing
 

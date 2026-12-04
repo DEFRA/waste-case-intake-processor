@@ -27,6 +27,7 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
 {
     private const string Extract = "/admin/csoc-import/extract";
     private const string Runs = "/admin/csoc-import/runs/";
+    private const string Staging = "/admin/csoc-import/staging";
 
     private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName();
 
@@ -290,7 +291,18 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
             await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
         );
         Assert.Equal(
-            ["runId", "caseType", "kind", "status", "startedBy", "startedAt", "finishedAt", "extract", "error"],
+            [
+                "runId",
+                "caseType",
+                "kind",
+                "status",
+                "startedBy",
+                "startedAt",
+                "finishedAt",
+                "extract",
+                "delete",
+                "error",
+            ],
             body.RootElement.EnumerateObject().Select(property => property.Name)
         );
         Assert.Equal(run.Id, body.RootElement.GetProperty("runId").GetString());
@@ -325,6 +337,130 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         var response = await Send(factory, HttpMethod.Get, Runs + "any-run", s_runner);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_when_run_client_deletes_the_case_types_staged_cases_and_records_the_run()
+    {
+        await using var factory = CreateFactory();
+        await StageCases(("CSoC", "aaa"), ("CSoC", "bbb"), ("OtherCaseType", "ccc"));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(["runId", "cases"], body.RootElement.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(2, body.RootElement.GetProperty("cases").GetInt32());
+        var left = Assert.Single(await StagedCases());
+        Assert.Equal("OtherCaseType", left["caseType"].AsString);
+
+        var run = await ReadRun(factory, body.RootElement.GetProperty("runId").GetString()!);
+        Assert.Equal("delete", run.GetProperty("kind").GetString());
+        Assert.Equal("Succeeded", run.GetProperty("status").GetString());
+        Assert.Equal("CSoC", run.GetProperty("caseType").GetString());
+        Assert.Equal("runner", run.GetProperty("startedBy").GetString());
+        Assert.Equal(2, run.GetProperty("delete").GetProperty("cases").GetInt32());
+        Assert.Equal(JsonValueKind.Null, run.GetProperty("extract").ValueKind);
+        Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
+    }
+
+    [Fact]
+    public async Task Delete_then_extract_stages_every_declaration_again_from_empty()
+    {
+        var handler = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"));
+        await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
+        await WaitForRunToEnd(factory, await StartExtract(factory));
+
+        var delete = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+        Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
+        Assert.Empty(await StagedCases());
+        var again = await WaitForRunToEnd(factory, await StartExtract(factory));
+
+        Assert.Equal(2, again.GetProperty("extract").GetProperty("inserted").GetInt32());
+        Assert.Equal(2, (await StagedCases()).Count);
+    }
+
+    [Fact]
+    public async Task Delete_when_another_instance_is_running_a_csoc_run_returns_conflict_and_deletes_nothing()
+    {
+        await using var factory = CreateFactory();
+        await StageCases(("CSoC", "aaa"));
+        var otherInstance = new StagingRunStore(MongoFactory(), TimeProvider.System, NullLoggerFactory.Instance);
+        Assert.NotNull(
+            await otherInstance.TryStart("CSoC", StagingRunKind.Extract, "other", TestContext.Current.CancellationToken)
+        );
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains(
+            "A run is already in progress.",
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken),
+            StringComparison.Ordinal
+        );
+        Assert.Single(await StagedCases());
+        Assert.Equal(1, await RunRecordCount());
+    }
+
+    [Fact]
+    public async Task Delete_when_the_delete_fails_records_the_run_failed_and_returns_service_unavailable()
+    {
+        var cases = Substitute.For<IStagingCaseStore>();
+        cases
+            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new TimeoutException("Mongo went away"));
+        await using var factory = CreateFactory(services => services.AddSingleton(cases));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var run = Assert.Single(
+            await MongoFactory()
+                .GetCollection<BsonDocument>(StagingRunStore.CollectionName)
+                .Find(FilterDefinition<BsonDocument>.Empty)
+                .ToListAsync(TestContext.Current.CancellationToken)
+        );
+        Assert.Equal("delete", run["kind"].AsString);
+        Assert.Equal("Failed", run["status"].AsString);
+        Assert.Equal("TimeoutException", run["error"]["type"].AsString);
+    }
+
+    [Fact]
+    public async Task Delete_when_mongo_is_unreachable_returns_service_unavailable()
+    {
+        await using var factory = CreateFactory(mongoUri: UnreachableMongo);
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_when_read_client_is_forbidden_and_deletes_nothing()
+    {
+        await using var factory = CreateFactory();
+        await StageCases(("CSoC", "aaa"));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_reader);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Single(await StagedCases());
+    }
+
+    [Fact]
+    public async Task Delete_when_no_credentials_is_unauthorized()
+    {
+        await using var factory = CreateFactory();
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, header: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
@@ -472,6 +608,34 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
                 Assert.Fail($"Run {runId} is still running.");
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
+    }
+
+    private static async Task<JsonElement> ReadRun(WebApplicationFactory<Program> factory, string runId)
+    {
+        var response = await Send(factory, HttpMethod.Get, Runs + runId, s_reader);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument
+            .Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
+            .RootElement.Clone();
+    }
+
+    private async Task StageCases(params (string CaseType, string SourceSystemId)[] cases)
+    {
+        var store = new StagingCaseStore(MongoFactory(), NullLoggerFactory.Instance);
+        foreach (var (caseType, sourceSystemId) in cases)
+            await store.Upsert(
+                new StagedCaseWrite(
+                    caseType,
+                    sourceSystemId,
+                    SourceVersion: 1,
+                    InvalidReason: "missing-created",
+                    State: null,
+                    Request: null,
+                    DecisionNote: null,
+                    RunId: "seed"
+                ),
+                TestContext.Current.CancellationToken
+            );
     }
 
     private TestMongoDbClientFactory MongoFactory() => new(mongo.ConnectionString, _databaseName);
