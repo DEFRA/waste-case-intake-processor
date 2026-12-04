@@ -93,6 +93,10 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         Assert.Equal(2, extract.GetProperty("pending").GetInt32());
         Assert.Equal(0, extract.GetProperty("invalid").GetInt32());
         Assert.Equal(0, extract.GetProperty("deletedInSource").GetInt32());
+        var tallies = extract.GetProperty("tallies");
+        Assert.Equal(2, tallies.GetProperty("status").GetProperty("Submitted").GetInt32());
+        Assert.Equal(2, tallies.GetProperty("regulator").GetProperty("Environment Agency").GetInt32());
+        Assert.Equal(2, tallies.GetProperty("country").GetProperty("missing").GetInt32());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
 
         var staged = await StagedCases();

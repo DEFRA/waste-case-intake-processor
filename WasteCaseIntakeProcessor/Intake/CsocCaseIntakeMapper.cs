@@ -100,6 +100,14 @@ public static class CsocCaseIntakeMapper
         throw new IntakeEventProcessingException("unknown-regulator");
     }
 
+    /// <summary>The regulator as the mapper knows it (its usual spelling), or null if it isn't one it can map.</summary>
+    public static string? KnownRegulator(string? regulator) =>
+        regulator is null
+            ? null
+            : RegulatorToNation.Keys.FirstOrDefault(known =>
+                string.Equals(known, regulator.Trim(), StringComparison.OrdinalIgnoreCase)
+            );
+
     public static string MapProducerType(string? registrationType) =>
         registrationType switch
         {

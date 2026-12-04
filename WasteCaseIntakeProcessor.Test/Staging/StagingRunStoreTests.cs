@@ -226,6 +226,7 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
                 { "invalid", 0 },
                 { "deletedInSource", BsonNull.Value },
                 { "stoppedAtPageLimit", false },
+                { "tallies", BsonNull.Value },
             },
             document["extract"].AsBsonDocument
         );
@@ -336,6 +337,48 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     public async Task Get_when_the_run_is_unknown_returns_null()
     {
         Assert.Null(await CreateStore().Get("unknown", Token));
+    }
+
+    [Fact]
+    public async Task Finish_stores_the_tallies_by_dimension_and_value_and_reads_them_back()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        var tallies = new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal)
+        {
+            ["status"] = new Dictionary<string, int>(StringComparer.Ordinal) { ["Accepted"] = 2, ["missing"] = 1 },
+            ["obligationYear"] = new Dictionary<string, int>(StringComparer.Ordinal) { ["2026"] = 3 },
+            ["regulator"] = new Dictionary<string, int>(StringComparer.Ordinal),
+        };
+
+        await store.Finish(
+            run!.Id,
+            StagingRunStatus.Succeeded,
+            Counts() with
+            {
+                Tallies = tallies,
+            },
+            error: null,
+            Token
+        );
+
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal(
+            new BsonDocument
+            {
+                {
+                    "status",
+                    new BsonDocument { { "Accepted", 2 }, { "missing", 1 } }
+                },
+                { "obligationYear", new BsonDocument("2026", 3) },
+                { "regulator", new BsonDocument() },
+            },
+            document["extract"]["tallies"].AsBsonDocument
+        );
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(2, stored!.Extract!.Tallies!["status"]["Accepted"]);
+        Assert.Equal(3, stored.Extract.Tallies["obligationYear"]["2026"]);
+        Assert.Empty(stored.Extract.Tallies["regulator"]);
     }
 
     [Fact]

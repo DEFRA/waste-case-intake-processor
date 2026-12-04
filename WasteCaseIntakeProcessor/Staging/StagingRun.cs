@@ -113,6 +113,12 @@ public sealed record ExtractCounts
 
     /// <summary>The source kept returning full pages well past its total, so the read stopped.</summary>
     public bool StoppedAtPageLimit { get; init; }
+
+    /// <summary>
+    /// The records read, counted per dimension and value (for CSoC: status, obligation year, registration type, country
+    /// and regulator), to check against the source's own totals. Values are bounded, never free text.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>? Tallies { get; init; }
 }
 
 /// <summary>The error type and, for an HTTP error, its status code. Never a response body.</summary>
