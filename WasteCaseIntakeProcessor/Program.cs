@@ -15,6 +15,7 @@ using WasteCaseIntakeProcessor.Startup;
 using WasteCaseIntakeProcessor.Utils;
 using WasteCaseIntakeProcessor.Utils.Http;
 using WasteCaseIntakeProcessor.Utils.Logging;
+using WasteCaseIntakeProcessor.Utils.Metrics;
 using WasteCaseIntakeProcessor.Utils.Mongo;
 
 var app = BuildApp(args);
@@ -63,6 +64,7 @@ static void ConfigureServices(WebApplicationBuilder builder)
     ConfigureMongo(services, configuration);
 
     services.AddHealthChecks();
+    services.AddEmfExport(configuration);
     services.AddAdminAccess(configuration);
     services.AddCsocImport();
     services.AddIntakeEventConsumer(configuration);
@@ -111,6 +113,7 @@ static void ConfigureMongo(IServiceCollection services, IConfiguration configura
 [ExcludeFromCodeCoverage]
 static void ConfigureMiddleware(WebApplication app)
 {
+    app.UseEmfExport();
     app.UseSerilogRequestLogging();
 
     app.UseHeaderPropagation();

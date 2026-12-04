@@ -28,6 +28,7 @@ public class ExtractBackgroundServiceTests
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
     private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
     private readonly IDeclarationCheck _check = Substitute.For<IDeclarationCheck>();
+    private readonly IStagingMetrics _metrics = Substitute.For<IStagingMetrics>();
     private readonly ExtractRuns _runs = new();
     private readonly LogCapture<ExtractBackgroundService> _log = new();
 
@@ -134,6 +135,7 @@ public class ExtractBackgroundServiceTests
             _store.Finish("run-1", StagingRunStatus.Succeeded, s_counts, null, Arg.Any<CancellationToken>());
         });
         Assert.DoesNotContain(_log.Entries, entry => entry.Level == LogLevel.Warning);
+        _metrics.Received(1).RecordStagedCases("CSoC", check.Staged);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -148,6 +150,7 @@ public class ExtractBackgroundServiceTests
         await Eventually.True(FinishWasCalled, "the run to be recorded");
         await _check.DidNotReceiveWithAnyArgs().Check(default!, default!, TestContext.Current.CancellationToken);
         await _store.DidNotReceiveWithAnyArgs().SaveCheck(default!, default!, TestContext.Current.CancellationToken);
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -208,6 +211,7 @@ public class ExtractBackgroundServiceTests
                 Arg.Any<CancellationToken>()
             );
         Assert.Contains("failed at check", Assert.Single(_log.Entries).Message, StringComparison.Ordinal);
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -538,6 +542,7 @@ public class ExtractBackgroundServiceTests
             .AddSingleton(_extractor)
             .AddSingleton(_store)
             .AddSingleton(_check)
+            .AddSingleton(_metrics)
             .BuildServiceProvider();
         var service = new ExtractBackgroundService(
             startup,

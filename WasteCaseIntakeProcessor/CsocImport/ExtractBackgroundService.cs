@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Staging;
 using WasteCaseIntakeProcessor.Startup;
 
@@ -71,7 +72,13 @@ public sealed class ExtractBackgroundService(
             var incomplete = DeclarationExtractor.IncompleteReason(counts);
             var status = incomplete is null ? StagingRunStatus.Succeeded : StagingRunStatus.Incomplete;
             if (await Record(scope, run, status, counts, error: null))
+            {
                 LogFinished(run, counts, check, incomplete, duration.ElapsedMilliseconds);
+                if (check is not null)
+                    scope
+                        .ServiceProvider.GetRequiredService<IStagingMetrics>()
+                        .RecordStagedCases(CsocCaseIntakeMapper.CaseType, check.Staged);
+            }
         }
         catch (Exception exception) when (exception is StagingRunLostException || lease.Lost)
         {
