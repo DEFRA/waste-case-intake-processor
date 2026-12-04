@@ -23,7 +23,7 @@ public static class EmfExport
             services.GetRequiredService<IOptions<EmfOptions>>().Value,
             loggers.CreateLogger(typeof(EmfExport)),
             loggers,
-            MetricsExporter.Init
+            (loggerFactory, awsNamespace) => MetricsExporter.Init(loggerFactory, awsNamespace)
         );
 
         return app;

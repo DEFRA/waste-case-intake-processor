@@ -13,25 +13,31 @@ namespace WasteCaseIntakeProcessor.Utils.Metrics;
 /// </summary>
 public static partial class MetricsExporter
 {
-    private static readonly MeterListener s_listener = new();
     private static readonly string[] s_metrics = [Metrics.Names.StagingCases];
     private static readonly string[] s_dimensions = [Metrics.Tags.CaseType, Metrics.Tags.State, Metrics.Tags.Result];
     private static ILogger s_logger = NullLogger.Instance;
     private static string s_namespace = string.Empty;
 
-    public static void Init(ILoggerFactory loggerFactory, string awsNamespace)
+    /// <summary>Starts exporting; disposing the returned listener stops it.</summary>
+    public static IDisposable Init(ILoggerFactory loggerFactory, string awsNamespace)
     {
         s_logger = loggerFactory.CreateLogger(nameof(MetricsExporter));
         s_namespace = awsNamespace;
-        s_listener.InstrumentPublished = (instrument, listener) =>
+        var listener = new MeterListener
         {
-            if (IsExported(instrument.Meter.Name, instrument.Name))
-                listener.EnableMeasurementEvents(instrument);
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (IsExported(instrument.Meter.Name, instrument.Name))
+                    meterListener.EnableMeasurementEvents(instrument);
+            },
         };
-        s_listener.SetMeasurementEventCallback<int>(OnMeasurement);
-        s_listener.SetMeasurementEventCallback<long>(OnMeasurement);
-        s_listener.SetMeasurementEventCallback<double>(OnMeasurement);
-        s_listener.Start();
+        listener.SetMeasurementEventCallback<int>(OnMeasurement);
+        listener.SetMeasurementEventCallback<long>(OnMeasurement);
+        listener.SetMeasurementEventCallback<double>(OnMeasurement);
+        // A started listener stays registered with the runtime until it is disposed.
+        listener.Start();
+
+        return listener;
     }
 
     public static bool IsExported(string meterName, string instrumentName) =>

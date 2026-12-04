@@ -1,6 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace WasteCaseIntakeProcessor.Utils.Metrics;
 
 /// <summary>The service's meter, the metrics it exports and their tags.</summary>
+[ExcludeFromCodeCoverage(Justification = "Constants only.")]
 public static class Metrics
 {
     public const string MeterName = "Defra.WasteCaseIntakeProcessor";

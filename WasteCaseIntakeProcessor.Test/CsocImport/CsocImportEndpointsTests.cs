@@ -453,6 +453,84 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
     }
 
     [Fact]
+    public async Task Delete_when_the_delete_fails_with_another_error_records_the_run_failed_and_answers_server_error()
+    {
+        var cases = Substitute.For<IStagingCaseStore>();
+        cases
+            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new InvalidOperationException("unexpected"));
+        await using var factory = CreateFactory(services => services.AddSingleton(cases));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var run = Assert.Single(
+            await MongoFactory()
+                .GetCollection<BsonDocument>(StagingRunStore.CollectionName)
+                .Find(FilterDefinition<BsonDocument>.Empty)
+                .ToListAsync(TestContext.Current.CancellationToken)
+        );
+        Assert.Equal("Failed", run["status"].AsString);
+        Assert.Equal("InvalidOperationException", run["error"]["type"].AsString);
+    }
+
+    [Fact]
+    public async Task Delete_when_the_run_was_taken_over_before_it_finished_still_answers_with_the_count()
+    {
+        var runs = RunStoreThatStarts();
+        runs.FinishDelete(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<DeleteCounts?>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(false);
+        var cases = Substitute.For<IStagingCaseStore>();
+        cases.DeleteCaseType("CSoC", Arg.Any<CancellationToken>()).Returns(3);
+        await using var factory = CreateFactory(services => services.AddSingleton(runs).AddSingleton(cases));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
+        );
+        Assert.Equal(3, body.RootElement.GetProperty("cases").GetInt32());
+    }
+
+    [Fact]
+    public async Task Delete_when_recording_the_failure_also_fails_still_answers_service_unavailable()
+    {
+        var runs = RunStoreThatStarts();
+        runs.FinishDelete(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<DeleteCounts?>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns<bool>(_ => throw new TimeoutException("Mongo went away"));
+        var cases = Substitute.For<IStagingCaseStore>();
+        cases
+            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new TimeoutException("Mongo went away"));
+        await using var factory = CreateFactory(services => services.AddSingleton(runs).AddSingleton(cases));
+
+        var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        await runs.Received(1)
+            .FinishDelete(
+                "delete-run",
+                StagingRunStatus.Failed,
+                null,
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
     public async Task Delete_when_mongo_is_unreachable_returns_service_unavailable()
     {
         await using var factory = CreateFactory(mongoUri: UnreachableMongo);
@@ -645,6 +723,25 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         return JsonDocument
             .Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))
             .RootElement.Clone();
+    }
+
+    private static IStagingRunStore RunStoreThatStarts()
+    {
+        var runs = Substitute.For<IStagingRunStore>();
+        runs.TryStart("CSoC", StagingRunKind.Delete, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(
+                new StagingRun
+                {
+                    Id = "delete-run",
+                    CaseType = "CSoC",
+                    Kind = StagingRunKind.Delete,
+                    Status = StagingRunStatus.Running,
+                    StartedBy = "runner",
+                    StartedAt = DateTime.UtcNow,
+                    LeaseExpiresAt = DateTime.UtcNow.AddMinutes(5),
+                }
+            );
+        return runs;
     }
 
     private async Task StageCases(params (string CaseType, string SourceSystemId)[] cases)
