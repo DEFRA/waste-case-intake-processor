@@ -55,16 +55,22 @@ public class MetricsExporterExportTests
     [Fact]
     public void Init_stops_writing_once_its_listener_is_disposed()
     {
-        var output = Capture(() => { });
-        using var meter = new Meter(MetricNames.MeterName);
-        meter.CreateGauge<int>(MetricNames.Names.StagingCases).Record(1);
+        var output = Capture(
+            () =>
+            {
+                using var meter = new Meter(MetricNames.MeterName);
+                meter.CreateGauge<int>(MetricNames.Names.StagingCases).Record(1);
+            },
+            disposeFirst: true
+        );
 
         Assert.Empty(Documents(output));
     }
 
-    // Starts the exporter in the SDK's Local environment (documents to standard output), runs the recording, and
-    // returns what was written; the exporter, the output and the environment are restored afterwards.
-    private static string Capture(Action record)
+    // Starts the exporter in the SDK's Local environment (documents to standard output), runs the recording (after
+    // stopping the exporter, with disposeFirst), and returns what was written; the output and the environment are
+    // restored afterwards.
+    private static string Capture(Action record, bool disposeFirst = false)
     {
         var previousEnvironment = Environment.GetEnvironmentVariable(EnvironmentVariable);
         var previousOut = Console.Out;
@@ -73,8 +79,17 @@ public class MetricsExporterExportTests
         Console.SetOut(output);
         try
         {
-            using (MetricsExporter.Init(NullLoggerFactory.Instance, "cip-export-test"))
+            var exporter = MetricsExporter.Init(NullLoggerFactory.Instance, "cip-export-test");
+            if (disposeFirst)
+                exporter.Dispose();
+            try
+            {
                 record();
+            }
+            finally
+            {
+                exporter.Dispose();
+            }
         }
         finally
         {
