@@ -25,6 +25,8 @@ public class ExtractBackgroundServiceTests
         DeletedInSource = 2,
     };
 
+    private static readonly string[] s_importStates = ["ACCEPTED", "CANCELLED", "SUBMITTED"];
+
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
     private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
     private readonly IDeclarationCheck _check = Substitute.For<IDeclarationCheck>();
@@ -140,7 +142,7 @@ public class ExtractBackgroundServiceTests
             .RecordStagedCases(
                 "CSoC",
                 Arg.Is<IReadOnlyCollection<string>>(states =>
-                    states.Order(StringComparer.Ordinal).SequenceEqual(new[] { "ACCEPTED", "CANCELLED", "SUBMITTED" })
+                    states.Order(StringComparer.Ordinal).SequenceEqual(s_importStates)
                 ),
                 check.Staged
             );

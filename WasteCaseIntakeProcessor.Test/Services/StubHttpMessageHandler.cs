@@ -5,6 +5,8 @@ namespace WasteCaseIntakeProcessor.Test.Services;
 
 public sealed class StubHttpMessageHandler : HttpMessageHandler
 {
+    private static readonly string[] s_filters = ["&status=", "&obligationYear=", "&registrationType=", "&country="];
+
     private readonly Queue<Func<HttpResponseMessage>> _responses = new();
     private Func<Uri, string>? _filteredSearch;
 
@@ -83,10 +85,7 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
     }
 
     private static bool IsFilteredSearch(Uri? uri) =>
-        uri?.Query is { } query
-        && new[] { "&status=", "&obligationYear=", "&registrationType=", "&country=" }.Any(filter =>
-            query.Contains(filter, StringComparison.Ordinal)
-        );
+        uri?.Query is { } query && s_filters.Any(filter => query.Contains(filter, StringComparison.Ordinal));
 }
 
 internal class StalledStream : Stream

@@ -15,13 +15,13 @@ public static partial class MetricsExporter
 {
     private static readonly string[] s_metrics = [Metrics.Names.StagingCases];
     private static readonly string[] s_dimensions = [Metrics.Tags.CaseType, Metrics.Tags.State, Metrics.Tags.Result];
-    private static ILogger s_logger = NullLogger.Instance;
+    private static ILogger Logger { get; set; } = NullLogger.Instance;
     private static string s_namespace = string.Empty;
 
     /// <summary>Starts exporting; disposing the returned listener stops it.</summary>
     public static IDisposable Init(ILoggerFactory loggerFactory, string awsNamespace)
     {
-        s_logger = loggerFactory.CreateLogger(nameof(MetricsExporter));
+        Logger = loggerFactory.CreateLogger(nameof(MetricsExporter));
         s_namespace = awsNamespace;
         var listener = new MeterListener
         {
@@ -82,7 +82,7 @@ public static partial class MetricsExporter
         }
         catch (Exception exception)
         {
-            s_logger.LogError(exception, "Metrics export failed ({ErrorType})", exception.GetType().Name);
+            Logger.LogError(exception, "Metrics export failed ({ErrorType})", exception.GetType().Name);
         }
     }
 

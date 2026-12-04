@@ -44,6 +44,9 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     public const string CollectionName = "stagingCases";
 
     private const string RequestElement = "request";
+    private const string Match = "$match";
+    private const string StatusField = "status";
+    private const string CountField = "count";
 
     private static readonly FilterDefinitionBuilder<StagedCase> s_filter = Builders<StagedCase>.Filter;
     private static readonly UpdateDefinitionBuilder<StagedCase> s_update = Builders<StagedCase>.Update;
@@ -120,17 +123,17 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
 
     public async Task<StagedRunCounts> CountRun(string caseType, string runId, CancellationToken cancellationToken)
     {
-        var pending = new BsonDocument("$match", new BsonDocument("status", nameof(StagedCaseStatus.Pending)));
-        var invalid = new BsonDocument("$match", new BsonDocument("status", nameof(StagedCaseStatus.Invalid)));
+        var pending = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Pending)));
+        var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
         BsonDocument[] stages =
         [
-            new("$match", new BsonDocument { { "caseType", caseType }, { "lastSeenRunId", runId } }),
+            new(Match, new BsonDocument { { "caseType", caseType }, { "lastSeenRunId", runId } }),
             new(
                 "$facet",
                 new BsonDocument
                 {
                     {
-                        "status",
+                        StatusField,
                         new BsonArray { CountBy("$status") }
                     },
                     {
@@ -156,7 +159,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
             )
         ).SingleAsync(cancellationToken);
 
-        var status = Counts(result["status"]);
+        var status = Counts(result[StatusField]);
         return new StagedRunCounts
         {
             Cases = status.Values.Sum(),
@@ -176,8 +179,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         BsonDocument[] stages =
         [
             new(
-                "$match",
-                new BsonDocument { { "caseType", caseType }, { "status", nameof(StagedCaseStatus.Invalid) } }
+                Match,
+                new BsonDocument { { "caseType", caseType }, { StatusField, nameof(StagedCaseStatus.Invalid) } }
             ),
             new("$sort", new BsonDocument("sourceSystemId", 1)),
             new(
@@ -185,7 +188,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                 new BsonDocument
                 {
                     { "_id", "$invalidReason" },
-                    { "count", new BsonDocument("$sum", 1) },
+                    { CountField, new BsonDocument("$sum", 1) },
                     { "ids", new BsonDocument("$push", "$sourceSystemId") },
                 }
             ),
@@ -193,7 +196,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                 "$project",
                 new BsonDocument
                 {
-                    { "count", 1 },
+                    { CountField, 1 },
                     { "ids", new BsonDocument("$slice", new BsonArray { "$ids", limit }) },
                 }
             ),
@@ -210,21 +213,21 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
             group => Key(group["_id"]),
             group => new StagedIdList
             {
-                Count = group["count"].AsInt32,
+                Count = group[CountField].AsInt32,
                 Ids = [.. group["ids"].AsBsonArray.Select(id => id.AsString)],
-                Truncated = group["count"].AsInt32 > limit,
+                Truncated = group[CountField].AsInt32 > limit,
             },
             StringComparer.Ordinal
         );
     }
 
     private static BsonDocument CountBy(string field) =>
-        new("$group", new BsonDocument { { "_id", field }, { "count", new BsonDocument("$sum", 1) } });
+        new("$group", new BsonDocument { { "_id", field }, { CountField, new BsonDocument("$sum", 1) } });
 
     private static Dictionary<string, int> Counts(BsonValue groups) =>
         groups
             .AsBsonArray.Select(group => group.AsBsonDocument)
-            .ToDictionary(group => Key(group["_id"]), group => group["count"].AsInt32, StringComparer.Ordinal);
+            .ToDictionary(group => Key(group["_id"]), group => group[CountField].AsInt32, StringComparer.Ordinal);
 
     private static string Key(BsonValue value) => value.IsBsonNull ? "missing" : value.ToString()!;
 

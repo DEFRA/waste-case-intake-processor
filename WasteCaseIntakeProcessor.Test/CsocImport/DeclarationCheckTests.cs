@@ -268,7 +268,7 @@ public class DeclarationCheckTests
             ),
         };
 
-    private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> Tallies(
+    private static Dictionary<string, IReadOnlyDictionary<string, int>> Tallies(
         (string, int)[] status,
         (string, int)[] registrationType,
         (string, int)[] country,

@@ -128,16 +128,17 @@ public static class CsocImportEndpoints
                 new DeleteCounts { Cases = deleted },
                 error: null,
                 CancellationToken.None
-            )
+            ) && logger.IsEnabled(LogLevel.Warning)
         )
             logger.LogWarning("CSoC staging delete run {RunId} was no longer running when it finished", run.Id);
 
-        logger.LogInformation(
-            "CSoC staging delete run {RunId} by {StartedBy} deleted {Cases} staged cases",
-            run.Id,
-            startedBy,
-            deleted
-        );
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation(
+                "CSoC staging delete run {RunId} by {StartedBy} deleted {Cases} staged cases",
+                run.Id,
+                startedBy,
+                deleted
+            );
 
         return Results.Ok(new { runId = run.Id, cases = deleted });
     }
