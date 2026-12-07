@@ -63,6 +63,21 @@ public class DeclarationExtractorTests
             writes.Select(write => (write.SourceSystemId, write.CaseType, write.State))
         );
         Assert.Equal((2, 3, 3, 0), (counts.Fetched, counts.Inserted, counts.Pending, counts.Invalid));
+        Assert.Equal(1, counts.Tallies!["cancelledAfterAcceptance"]["Cancelled"]);
+    }
+
+    [Fact]
+    public async Task Extract_doesnt_tally_a_declaration_accepted_then_cancelled_that_cant_become_its_cases()
+    {
+        var incomplete = CancelledAfterAcceptance("aaa", 5)
+            .Replace("\"user\": { \"email\": \"first@ea.test\" }", "\"user\": {}", StringComparison.Ordinal);
+        Respond(Declarations.Of(total: 1, page: 1, incomplete));
+
+        var counts = await Extract();
+
+        Assert.Equal((0, 1), (counts.Pending, counts.Invalid));
+        Assert.Empty(counts.Tallies!["cancelledAfterAcceptance"]);
+        Assert.Equal(1, counts.Tallies["invalidStatus"]["Cancelled"]);
     }
 
     [Fact]
@@ -515,7 +530,10 @@ public class DeclarationExtractorTests
                 "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
               },
               "audit": [
-                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+                {
+                  "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z",
+                  "user": { "email": "producer@acme.test" }
+                },
                 { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
                 {
                   "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },

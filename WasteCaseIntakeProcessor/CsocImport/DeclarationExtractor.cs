@@ -151,6 +151,8 @@ public sealed class DeclarationExtractor(
             var stagedCases = DeclarationCase.For(declaration, runId);
             if (stagedCases.Any(stagedCase => stagedCase.Status == StagedCaseStatus.Invalid))
                 tallies.AddInvalid(declaration);
+            else if (CsocCaseIntakeMapper.IsCancelledAfterAcceptance(declaration))
+                tallies.AddCancelledAfterAcceptance(declaration);
 
             foreach (var stagedCase in stagedCases)
                 counts = await StageCase(stagedCase, counts, cancellationToken);

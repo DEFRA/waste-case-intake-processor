@@ -32,9 +32,6 @@ public static class CsocCaseIntakeMapper
         [CancelledStatus] = "CANCELLED",
     };
 
-    /// <summary>The Case Management states an imported case can start in.</summary>
-    public static IReadOnlyCollection<string> ImportStates => StatusToState.Values;
-
     /// <summary>The Case Management state an imported declaration with this status starts in, or null.</summary>
     public static string? ImportState(string status) => StatusToState.GetValueOrDefault(status);
 
@@ -96,8 +93,18 @@ public static class CsocCaseIntakeMapper
         };
     }
 
-    /// <summary>The case types the CSoC import stages: <see cref="CaseType"/> and <see cref="CancelledAfterAcceptanceCaseType"/>.</summary>
+    /// <summary>
+    /// The case types the CSoC import stages: <see cref="CaseType"/>, <see cref="CancelledAfterAcceptanceCaseType"/>.
+    /// </summary>
     public static IReadOnlyList<string> ImportCaseTypes { get; } = [CaseType, CancelledAfterAcceptanceCaseType];
+
+    /// <summary>The Case Management states an imported case of each import case type can start in.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyCollection<string>> ImportStatesByCaseType { get; } =
+        new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
+        {
+            [CaseType] = [.. StatusToState.Values],
+            [CancelledAfterAcceptanceCaseType] = [StatusToState[CancelledStatus]],
+        };
 
     /// <summary>Whether the declaration was cancelled after it had been accepted: it then becomes two cases.</summary>
     public static bool IsCancelledAfterAcceptance(ComplianceDeclaration declaration) =>

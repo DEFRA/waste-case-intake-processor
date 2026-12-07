@@ -16,7 +16,15 @@ public class DeclarationTalliesTests
 
         var snapshot = tallies.Snapshot();
         Assert.Equal(
-            ["country", "invalidStatus", "obligationYear", "registrationType", "regulator", "status"],
+            [
+                "cancelledAfterAcceptance",
+                "country",
+                "invalidStatus",
+                "obligationYear",
+                "registrationType",
+                "regulator",
+                "status",
+            ],
             snapshot.Keys.Order(StringComparer.Ordinal)
         );
         Assert.Equal(Counts(("Accepted", 2), ("Submitted", 1)), snapshot["status"]);
@@ -36,7 +44,9 @@ public class DeclarationTalliesTests
 
         var snapshot = tallies.Snapshot();
         Assert.All(
-            snapshot.Where(dimension => dimension.Key != "invalidStatus").Select(dimension => dimension.Value),
+            snapshot
+                .Where(dimension => dimension.Key is not ("invalidStatus" or "cancelledAfterAcceptance"))
+                .Select(dimension => dimension.Value),
             counts => Assert.Equal(Counts(("missing", 2)), counts)
         );
     }
@@ -99,11 +109,25 @@ public class DeclarationTalliesTests
     }
 
     [Fact]
+    public void AddCancelledAfterAcceptance_counts_a_declaration_that_becomes_two_cases_by_its_status_only()
+    {
+        var tallies = new DeclarationTallies();
+
+        tallies.AddCancelledAfterAcceptance(
+            Declaration("Cancelled", 2026, "DirectProducer", "GB-ENG", "Environment Agency")
+        );
+
+        var snapshot = tallies.Snapshot();
+        Assert.Equal(Counts(("Cancelled", 1)), snapshot["cancelledAfterAcceptance"]);
+        Assert.Empty(snapshot["status"]);
+    }
+
+    [Fact]
     public void Snapshot_with_nothing_read_has_every_dimension_empty()
     {
         var snapshot = new DeclarationTallies().Snapshot();
 
-        Assert.Equal(6, snapshot.Count);
+        Assert.Equal(7, snapshot.Count);
         Assert.All(snapshot.Values, Assert.Empty);
     }
 

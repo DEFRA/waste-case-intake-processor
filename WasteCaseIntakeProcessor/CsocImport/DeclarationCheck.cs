@@ -111,9 +111,17 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             cancellationToken
         );
 
+        // A declaration cancelled after it was accepted becomes two cases: one more than declarations read.
+        var cancelledAfterAcceptance = (
+            tallies.GetValueOrDefault(DeclarationTallies.CancelledAfterAcceptance) ?? new Dictionary<string, int>()
+        ).Values.Sum();
         var staged = await cases.CountRun(CsocCaseIntakeMapper.ImportCaseTypes, runId, cancellationToken);
-        rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched, staged.Cases));
-        rows.AddRange(StateRows(tallies, staged));
+        rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched + cancelledAfterAcceptance, staged.Cases));
+        rows.AddRange(StateRows(tallies, staged, cancelledAfterAcceptance));
+
+        var stagedByCaseType = new Dictionary<string, StagedRunCounts>(StringComparer.Ordinal);
+        foreach (var caseType in CsocCaseIntakeMapper.ImportCaseTypes)
+            stagedByCaseType[caseType] = await cases.CountRun([caseType], runId, cancellationToken);
 
         return new StagingCheck
         {
@@ -121,6 +129,7 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             Rows = rows,
             Staged = staged,
             InvalidIds = await cases.InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, MaxIds, cancellationToken),
+            StagedByCaseType = stagedByCaseType,
         };
     }
 
@@ -153,10 +162,11 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
     }
 
     // Per status: the pending cases staged in its state against the declarations read with it, less those that can't
-    // become a case.
+    // become a case; each declaration cancelled after it was accepted also has an accepted case.
     private static IEnumerable<StagingCheckRow> StateRows(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies,
-        StagedRunCounts staged
+        StagedRunCounts staged,
+        int cancelledAfterAcceptance
     )
     {
         var read = tallies.GetValueOrDefault(DeclarationTallies.Status) ?? new Dictionary<string, int>();
@@ -169,7 +179,9 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             yield return StagingCheckRow.Of(
                 "state",
                 state,
-                read.GetValueOrDefault(status) - invalid.GetValueOrDefault(status),
+                read.GetValueOrDefault(status)
+                    - invalid.GetValueOrDefault(status)
+                    + (status == nameof(ComplianceDeclarationStatus.Accepted) ? cancelledAfterAcceptance : 0),
                 staged.State.GetValueOrDefault(state)
             );
         }

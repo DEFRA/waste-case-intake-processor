@@ -20,6 +20,12 @@ public sealed record StagingCheck
     /// <see cref="StagedIdList.Ids"/> source ids.
     /// </summary>
     public required IReadOnlyDictionary<string, StagedIdList> InvalidIds { get; init; }
+
+    /// <summary>
+    /// The cases this run staged, broken down per case type. Empty on runs recorded before it existed.
+    /// </summary>
+    public IReadOnlyDictionary<string, StagedRunCounts> StagedByCaseType { get; init; } =
+        new Dictionary<string, StagedRunCounts>(StringComparer.Ordinal);
 }
 
 /// <summary>One comparison: a dimension's value, what was expected and what was found.</summary>
