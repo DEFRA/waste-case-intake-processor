@@ -159,7 +159,7 @@ public class DeclarationExtractorTests
     public async Task Extract_after_a_complete_read_renews_the_lease_and_marks_the_cases_it_did_not_see()
     {
         Respond(Declarations.Page(3, total: 3));
-        _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>()).Returns(2);
+        _cases.MarkNotSeen(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>()).Returns(2);
 
         var counts = await Extract();
 
@@ -172,7 +172,7 @@ public class DeclarationExtractorTests
                 Arg.Is<ExtractCounts?>(saved => saved!.TotalAtEnd == 3),
                 Arg.Any<CancellationToken>()
             );
-            _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>());
+            _cases.MarkNotSeen(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>());
         });
     }
 

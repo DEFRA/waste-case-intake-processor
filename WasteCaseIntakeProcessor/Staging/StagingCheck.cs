@@ -16,7 +16,7 @@ public sealed record StagingCheck
     public required StagedRunCounts Staged { get; init; }
 
     /// <summary>
-    /// The case type's invalid cases by reason, including those deleted in the source: the exact count and the first
+    /// The import's invalid cases by reason, including those deleted in the source: the exact count and the first
     /// <see cref="StagedIdList.Ids"/> source ids.
     /// </summary>
     public required IReadOnlyDictionary<string, StagedIdList> InvalidIds { get; init; }

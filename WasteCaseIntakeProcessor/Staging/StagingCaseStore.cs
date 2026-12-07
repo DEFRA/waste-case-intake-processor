@@ -14,20 +14,30 @@ public interface IStagingCaseStore
     Task<StagingUpsertOutcome> Upsert(StagedCaseWrite stagedCase, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Marks the case type's pending and invalid cases that the run didn't see as invalid, deleted in the source, and
-    /// returns how many there are. Cases a later step has moved on are left alone.
+    /// Marks the pending and invalid cases of the case types that the run didn't see as invalid, deleted in the source,
+    /// and returns how many there are. Cases a later step has moved on are left alone.
     /// </summary>
-    Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken);
+    Task<int> MarkNotSeen(IReadOnlyCollection<string> caseTypes, string runId, CancellationToken cancellationToken);
 
-    /// <summary>Deletes every staged case of the case type, whatever its status, and returns how many there were.</summary>
-    Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken);
+    /// <summary>
+    /// Deletes every staged case of the case types, whatever its status, and returns how many there were.
+    /// </summary>
+    Task<int> DeleteCaseTypes(IReadOnlyCollection<string> caseTypes, CancellationToken cancellationToken);
 
-    /// <summary>Counts the case type's cases the run saw: all, and by status, state, invalid reason and nation.</summary>
-    Task<StagedRunCounts> CountRun(string caseType, string runId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Counts the cases of the case types the run saw, together: all, and by status, state, invalid reason and nation.
+    /// </summary>
+    Task<StagedRunCounts> CountRun(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    );
 
-    /// <summary>The case type's invalid cases by reason: the exact count and the first source ids, in id order.</summary>
+    /// <summary>
+    /// The invalid cases of the case types by reason: the exact count and the first source ids, in id order.
+    /// </summary>
     Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
-        string caseType,
+        IReadOnlyCollection<string> caseTypes,
         int limit,
         CancellationToken cancellationToken
     );
@@ -96,10 +106,14 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         }
     }
 
-    public async Task<int> MarkNotSeen(string caseType, string runId, CancellationToken cancellationToken)
+    public async Task<int> MarkNotSeen(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    )
     {
         var result = await Collection.UpdateManyAsync(
-            s_filter.Eq(x => x.CaseType, caseType)
+            s_filter.In(x => x.CaseType, caseTypes)
                 & s_filter.Ne(x => x.LastSeenRunId, runId)
                 & s_filter.In(x => x.Status, [StagedCaseStatus.Pending, StagedCaseStatus.Invalid]),
             s_update
@@ -114,20 +128,24 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         return (int)result.MatchedCount;
     }
 
-    public async Task<int> DeleteCaseType(string caseType, CancellationToken cancellationToken)
+    public async Task<int> DeleteCaseTypes(IReadOnlyCollection<string> caseTypes, CancellationToken cancellationToken)
     {
-        var result = await Collection.DeleteManyAsync(s_filter.Eq(x => x.CaseType, caseType), cancellationToken);
+        var result = await Collection.DeleteManyAsync(s_filter.In(x => x.CaseType, caseTypes), cancellationToken);
 
         return (int)result.DeletedCount;
     }
 
-    public async Task<StagedRunCounts> CountRun(string caseType, string runId, CancellationToken cancellationToken)
+    public async Task<StagedRunCounts> CountRun(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    )
     {
         var pending = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Pending)));
         var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
         BsonDocument[] stages =
         [
-            new(Match, new BsonDocument { { "caseType", caseType }, { "lastSeenRunId", runId } }),
+            new(Match, new BsonDocument { { "caseType", AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
             new(
                 "$facet",
                 new BsonDocument
@@ -171,7 +189,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     }
 
     public async Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
-        string caseType,
+        IReadOnlyCollection<string> caseTypes,
         int limit,
         CancellationToken cancellationToken
     )
@@ -180,7 +198,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         [
             new(
                 Match,
-                new BsonDocument { { "caseType", caseType }, { StatusField, nameof(StagedCaseStatus.Invalid) } }
+                new BsonDocument { { "caseType", AnyOf(caseTypes) }, { StatusField, nameof(StagedCaseStatus.Invalid) } }
             ),
             new("$sort", new BsonDocument("sourceSystemId", 1)),
             new(
@@ -220,6 +238,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
             StringComparer.Ordinal
         );
     }
+
+    private static BsonDocument AnyOf(IReadOnlyCollection<string> values) => new("$in", new BsonArray(values));
 
     private static BsonDocument CountBy(string field) =>
         new("$group", new BsonDocument { { "_id", field }, { CountField, new BsonDocument("$sum", 1) } });

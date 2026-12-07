@@ -111,7 +111,7 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             cancellationToken
         );
 
-        var staged = await cases.CountRun(CsocCaseIntakeMapper.CaseType, runId, cancellationToken);
+        var staged = await cases.CountRun(CsocCaseIntakeMapper.ImportCaseTypes, runId, cancellationToken);
         rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched, staged.Cases));
         rows.AddRange(StateRows(tallies, staged));
 
@@ -120,7 +120,7 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             AllMatch = rows.TrueForAll(row => row.Match),
             Rows = rows,
             Staged = staged,
-            InvalidIds = await cases.InvalidIds(CsocCaseIntakeMapper.CaseType, MaxIds, cancellationToken),
+            InvalidIds = await cases.InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, MaxIds, cancellationToken),
         };
     }
 

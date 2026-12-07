@@ -86,7 +86,11 @@ public sealed class DeclarationExtractor(
 
             counts = counts with
             {
-                DeletedInSource = await cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, runId, cancellationToken),
+                DeletedInSource = await cases.MarkNotSeen(
+                    CsocCaseIntakeMapper.ImportCaseTypes,
+                    runId,
+                    cancellationToken
+                ),
             };
         }
 

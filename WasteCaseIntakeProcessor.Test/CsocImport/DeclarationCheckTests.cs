@@ -1,6 +1,7 @@
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
 
@@ -25,10 +26,10 @@ public class DeclarationCheckTests
                 )
             );
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
         _cases
-            .InvalidIds("CSoC", DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
+            .InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
             .Returns(new Dictionary<string, StagedIdList>());
     }
 
@@ -128,7 +129,7 @@ public class DeclarationCheckTests
     public async Task Check_when_the_run_staged_fewer_cases_than_it_read_flags_the_staged_row()
     {
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 9, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
 
         var check = await Check(Read());
@@ -152,7 +153,7 @@ public class DeclarationCheckTests
             ),
         };
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 2), ("CANCELLED", 1)));
 
         var matching = await Check(read);
@@ -166,7 +167,7 @@ public class DeclarationCheckTests
 
         // A declaration read as Submitted staged in the wrong state.
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 5), ("ACCEPTED", 3), ("CANCELLED", 1)));
 
         var wrong = await Check(read);
@@ -223,7 +224,7 @@ public class DeclarationCheckTests
                 Truncated = false,
             },
         };
-        _cases.InvalidIds("CSoC", 1000, Arg.Any<CancellationToken>()).Returns(ids);
+        _cases.InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, 1000, Arg.Any<CancellationToken>()).Returns(ids);
 
         var check = await Check(Read());
 
