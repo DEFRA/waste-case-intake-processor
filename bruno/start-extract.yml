@@ -4,7 +4,7 @@ info:
   seq: 2
 http:
   method: POST
-  url: "{{baseUrl}}/admin/csoc-import/extract"
+  url: "{{baseUrl}}/admin/import/extract"
   auth: inherit
 runtime:
   scripts:
