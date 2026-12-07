@@ -45,9 +45,7 @@ public static class ServiceCollectionExtensions
                     PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                     UseProxy = false,
                 }
-            )
-            // Default HTTP failure logs include raw exception text, which can carry declaration data.
-            .RemoveAllLoggers();
+            );
 
         httpClient.AddResilienceHandler(
             WasteObligationsOptions.SectionName,

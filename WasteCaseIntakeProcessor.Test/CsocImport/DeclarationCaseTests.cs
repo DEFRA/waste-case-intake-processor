@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.CsocImport;
@@ -88,7 +89,8 @@ public class DeclarationCaseTests
                     ClientId = "case-intake-processor",
                     AuthKey = Guid.NewGuid().ToString("N"),
                 }
-            )
+            ),
+            NullLogger<CaseManagementClient>.Instance
         );
 
         var staged = DeclarationCase.For(declaration, RunId);

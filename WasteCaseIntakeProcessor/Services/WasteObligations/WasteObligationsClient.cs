@@ -6,12 +6,18 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using WasteCaseIntakeProcessor.Config;
+using WasteCaseIntakeProcessor.Utils.Http;
 
 namespace WasteCaseIntakeProcessor.Services.WasteObligations;
 
-public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObligationsOptions> options)
-    : IWasteObligationsClient
+public sealed class WasteObligationsClient(
+    HttpClient client,
+    IOptions<WasteObligationsOptions> options,
+    ILogger<WasteObligationsClient> logger
+) : IWasteObligationsClient
 {
+    private const string ServiceName = "Waste Obligations";
+
     // Enforces the non-nullable members of the response model: the page, and each declaration's id and version.
     private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -30,6 +36,9 @@ public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObli
 
         using var request = CreateRequest(SearchPath(search));
         using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            await FailedResponseLog.Write(logger, ServiceName, request, response, cancellationToken);
+
         response.EnsureSuccessStatusCode();
 
         return await response.Content.ReadFromJsonAsync<ComplianceDeclarationsPage>(s_jsonOptions, cancellationToken)
@@ -49,6 +58,9 @@ public sealed class WasteObligationsClient(HttpClient client, IOptions<WasteObli
         {
             return null;
         }
+
+        if (!response.IsSuccessStatusCode)
+            await FailedResponseLog.Write(logger, ServiceName, request, response, cancellationToken);
 
         response.EnsureSuccessStatusCode();
 

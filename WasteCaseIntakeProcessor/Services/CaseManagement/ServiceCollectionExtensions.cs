@@ -41,8 +41,7 @@ public static class ServiceCollectionExtensions
                     PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                     UseProxy = false,
                 }
-            )
-            .RemoveAllLoggers();
+            );
 
         httpClient.AddResilienceHandler(
             CaseManagementOptions.SectionName,
