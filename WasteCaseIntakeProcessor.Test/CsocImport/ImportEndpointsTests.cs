@@ -23,11 +23,11 @@ using WasteCaseIntakeProcessor.Utils.Mongo;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
 
-public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture<MongoIntegrationFixture>
+public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture<MongoIntegrationFixture>
 {
-    private const string Extract = "/admin/csoc-import/extract";
-    private const string Runs = "/admin/csoc-import/runs/";
-    private const string Staging = "/admin/csoc-import/staging";
+    private const string Extract = "/admin/import/extract";
+    private const string Runs = "/admin/import/runs/";
+    private const string Staging = "/admin/import/staging";
 
     private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName();
 
@@ -57,9 +57,9 @@ public class CsocImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFix
         // Relative to the request URL, so it keeps any gateway path prefix in front of /admin.
         Assert.Equal($"runs/{body.RunId}", response.Headers.Location?.OriginalString);
         Assert.Equal(
-            new Uri($"https://gateway.test/waste-case-intake-processor/admin/csoc-import/runs/{body.RunId}"),
+            new Uri($"https://gateway.test/waste-case-intake-processor/admin/import/runs/{body.RunId}"),
             new Uri(
-                new Uri("https://gateway.test/waste-case-intake-processor/admin/csoc-import/extract"),
+                new Uri("https://gateway.test/waste-case-intake-processor/admin/import/extract"),
                 response.Headers.Location!
             )
         );

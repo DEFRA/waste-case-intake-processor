@@ -9,12 +9,12 @@ using WasteCaseIntakeProcessor.Staging;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
 
-public static class CsocImportEndpoints
+public static class ImportEndpoints
 {
-    /// <summary>Maps the CSoC import's routes inside the <c>/admin</c> group.</summary>
-    public static void MapCsocImportEndpoints(this IEndpointRouteBuilder admin)
+    /// <summary>Maps the import's routes inside the <c>/admin</c> group. The import is CSoC's today.</summary>
+    public static void MapImportEndpoints(this IEndpointRouteBuilder admin)
     {
-        var import = admin.MapGroup("/csoc-import");
+        var import = admin.MapGroup("/import");
 
         import.MapPost("/extract", StartExtract).RequireAuthorization(PolicyNames.Run);
         import.MapGet("/runs/{runId}", GetRun).RequireAuthorization(PolicyNames.Read);
@@ -84,7 +84,7 @@ public static class CsocImportEndpoints
     private static async Task<IResult> DeleteStaging(HttpContext context, [FromServices] ILoggerFactory loggers)
     {
         var startedBy = context.User.FindFirstValue(Claims.ClientId) ?? "unknown";
-        var logger = loggers.CreateLogger(typeof(CsocImportEndpoints));
+        var logger = loggers.CreateLogger(typeof(ImportEndpoints));
         IStagingRunStore runs;
         StagingRun? run;
         try
@@ -174,7 +174,7 @@ public static class CsocImportEndpoints
     {
         context
             .RequestServices.GetRequiredService<ILoggerFactory>()
-            .CreateLogger(typeof(CsocImportEndpoints))
+            .CreateLogger(typeof(ImportEndpoints))
             .LogError(exception, "The staging database is unavailable: {ErrorType}", exception.GetType().Name);
 
         return Results.Problem(

@@ -127,5 +127,5 @@ static void ConfigureEndpoints(WebApplication app)
 {
     app.MapHealthChecks("/health", new HealthCheckOptions());
     if (AdminEndpointsOptions.IsEnabled(app.Configuration))
-        app.MapAdminEndpoints().MapCsocImportEndpoints();
+        app.MapAdminEndpoints().MapImportEndpoints();
 }
