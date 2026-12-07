@@ -49,7 +49,7 @@ public class DeclarationCaseTests
         Assert.NotNull(staged.Request);
         Assert.Equal(state, staged.Request["initialState"].AsString);
         Assert.Equal("2025-11-03T09:15:00+00:00", staged.Request["createdAt"].AsString);
-        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, staged.Request["source"].AsString);
+        Assert.Equal(CsocCaseIntakeMapper.ImportSource, staged.Request["source"].AsString);
     }
 
     [Fact]

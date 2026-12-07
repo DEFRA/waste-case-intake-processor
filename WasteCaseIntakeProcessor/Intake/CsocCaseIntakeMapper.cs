@@ -9,6 +9,7 @@ public static class CsocCaseIntakeMapper
 {
     public const string CaseType = "CSoC";
     public const string IntakeSource = "waste-obligations";
+    public const string ImportSource = "csoc-import";
     public const string CompletionEventType = "csoc.case.concluded";
     private const string SubmittedStatus = "Submitted";
 
@@ -64,7 +65,8 @@ public static class CsocCaseIntakeMapper
 
     /// <summary>
     /// The request that imports an existing declaration: <see cref="Map"/>'s, started in the state of its status, with
-    /// its <c>created</c> kept as the submission time.
+    /// its <c>created</c> kept as the submission time and <see cref="ImportSource"/> as its source, so imported cases
+    /// can be told apart from live intake's.
     /// </summary>
     public static CaseIntakeRequest MapForImport(ComplianceDeclaration declaration)
     {
@@ -87,6 +89,7 @@ public static class CsocCaseIntakeMapper
         {
             InitialState = state,
             CreatedAt = created,
+            Source = ImportSource,
         };
     }
 
