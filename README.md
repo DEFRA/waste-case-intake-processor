@@ -155,6 +155,14 @@ valid namespace, the service logs an error and runs without them. Only listed di
 exported. Export is best effort: metrics pending when the process exits may be lost. To see the documents locally, set
 `AWS_EMF_ENABLED=true` and `AWS_EMF_ENVIRONMENT=Local`, which writes them to standard output.
 
+### Logging of calls to other services
+
+Requests to Waste Obligations and Case Management are logged by .NET's built-in HttpClient logging, at Information:
+the method, the URL, the status and the duration, once per call and once per attempt, so retries show. Bodies and
+headers aren't logged. Its categories start with `System.Net.Http.HttpClient`, so their level can be changed in
+configuration. When a call fails, the client also logs a warning with the method, the path and query, the status and,
+if the response has a text or JSON body, that body.
+
 ### Calling the API with Bruno
 
 The [Bruno](https://www.usebruno.com/) collection in [bruno/](bruno/) calls the health check and the admin endpoints,
