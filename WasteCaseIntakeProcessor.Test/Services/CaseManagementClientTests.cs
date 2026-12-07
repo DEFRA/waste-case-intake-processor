@@ -1,10 +1,13 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
+using WasteCaseIntakeProcessor.Test.Intake;
 
 namespace WasteCaseIntakeProcessor.Test.Services;
 
@@ -23,7 +26,11 @@ public class CaseManagementClientTests
             new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
-        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(OptionsWithAuth()),
+            NullLogger<CaseManagementClient>.Instance
+        );
 
         using var payload = JsonDocument.Parse("{}");
         var request = CreateRequest(payload);
@@ -44,7 +51,11 @@ public class CaseManagementClientTests
             """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
-        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(OptionsWithAuth()),
+            NullLogger<CaseManagementClient>.Instance
+        );
 
         using var payload = JsonDocument.Parse("{}");
         var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
@@ -54,11 +65,16 @@ public class CaseManagementClientTests
     }
 
     [Fact]
-    public async Task CreateCaseAsync_when_bad_request_throws_non_retryable()
+    public async Task CreateCaseAsync_when_bad_request_throws_non_retryable_and_logs_the_body()
     {
+        using var logs = new ListLoggerProvider();
         var handler = new StubHandler(HttpStatusCode.BadRequest, """{"title":"Bad Request"}""");
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
-        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(OptionsWithAuth()),
+            new Logger<CaseManagementClient>(new LoggerFactory([logs]))
+        );
 
         using var payload = JsonDocument.Parse("{}");
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
@@ -67,6 +83,10 @@ public class CaseManagementClientTests
 
         Assert.Equal("case-management-rejected", exception.Reason);
         Assert.False(exception.Retryable);
+        Assert.Equal(
+            """Case Management POST /cases answered 400: {"title":"Bad Request"}""",
+            Assert.Single(logs.Messages)
+        );
     }
 
     [Theory]
@@ -76,7 +96,11 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(status, string.Empty);
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
-        var sut = new CaseManagementClient(client, Options.Create(OptionsWithAuth()));
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(OptionsWithAuth()),
+            NullLogger<CaseManagementClient>.Instance
+        );
 
         using var payload = JsonDocument.Parse("{}");
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
@@ -100,7 +124,8 @@ public class CaseManagementClientTests
             client,
             Options.Create(
                 new CaseManagementOptions { BaseUrl = "set-automatically-when-deployed", ClientId = ClientId }
-            )
+            ),
+            NullLogger<CaseManagementClient>.Instance
         );
 
         using var payload = JsonDocument.Parse("{}");
@@ -122,7 +147,8 @@ public class CaseManagementClientTests
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(
             client,
-            Options.Create(new CaseManagementOptions { BaseUrl = "https://case-management/", ClientId = ClientId })
+            Options.Create(new CaseManagementOptions { BaseUrl = "https://case-management/", ClientId = ClientId }),
+            NullLogger<CaseManagementClient>.Instance
         );
 
         using var payload = JsonDocument.Parse("{}");

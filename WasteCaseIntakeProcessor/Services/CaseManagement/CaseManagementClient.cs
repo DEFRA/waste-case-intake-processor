@@ -4,15 +4,20 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Utils.Http;
 
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
-public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagementOptions> options)
-    : ICaseManagementClient
+public sealed class CaseManagementClient(
+    HttpClient client,
+    IOptions<CaseManagementOptions> options,
+    ILogger<CaseManagementClient> logger
+) : ICaseManagementClient
 {
     public const string ClientIdHeader = "x-cdp-client-id";
     public const string AuthKeyHeader = "x-cdp-auth-key";
     public const string IdempotentReplayHeader = "X-Idempotent-Replay";
+    private const string ServiceName = "Case Management";
 
     /// <summary>How request bodies are written; the import stages its requests with the same options.</summary>
     internal static readonly JsonSerializerOptions JsonOptions = new()
@@ -43,6 +48,9 @@ public sealed class CaseManagementClient(HttpClient client, IOptions<CaseManagem
         }
 
         using var response = await client.SendAsync(message, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            await FailedResponseLog.Write(logger, ServiceName, message, response, cancellationToken);
+
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new IntakeEventProcessingException("case-management-unauthorised", retryable: true);

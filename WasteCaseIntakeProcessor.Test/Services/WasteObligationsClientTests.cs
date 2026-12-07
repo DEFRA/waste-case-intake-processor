@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
+using WasteCaseIntakeProcessor.Test.Intake;
 
 namespace WasteCaseIntakeProcessor.Test.Services;
 
@@ -250,13 +253,14 @@ public class WasteObligationsClientTests
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.InternalServerError)]
-    public async Task SearchComplianceDeclarations_when_response_not_successful_throws_with_status_and_without_body(
+    public async Task SearchComplianceDeclarations_when_response_not_successful_throws_without_body_and_logs_it(
         HttpStatusCode statusCode
     )
     {
         const string body = """{ "detail": "private downstream detail" }""";
+        using var logs = new ListLoggerProvider();
         var handler = new StubHttpMessageHandler().RespondWith(statusCode, body);
-        var client = CreateClient(handler);
+        var client = CreateClient(handler, logger: Logger(logs));
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
             client.SearchComplianceDeclarations(
@@ -267,6 +271,10 @@ public class WasteObligationsClientTests
 
         Assert.Equal(statusCode, exception.StatusCode);
         Assert.DoesNotContain("private downstream detail", exception.Message);
+        Assert.Equal(
+            $"Waste Obligations GET /compliance-declarations?page=1&pageSize=100 answered {(int)statusCode}: {body}",
+            Assert.Single(logs.Messages)
+        );
     }
 
     [Theory]
@@ -465,21 +473,29 @@ public class WasteObligationsClientTests
     }
 
     [Fact]
-    public async Task ReadDeclarationAsync_when_server_error_throws()
+    public async Task ReadDeclarationAsync_when_server_error_throws_and_logs_it()
     {
+        using var logs = new ListLoggerProvider();
         var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.InternalServerError, string.Empty);
-        var client = CreateClient(handler);
+        var client = CreateClient(handler, logger: Logger(logs));
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
             client.ReadDeclarationAsync(Guid.NewGuid(), "missing", TestContext.Current.CancellationToken)
         );
+
+        Assert.EndsWith(
+            "/missing answered 500 without a text body",
+            Assert.Single(logs.Messages),
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
-    public async Task ReadDeclarationAsync_when_not_found_returns_null()
+    public async Task ReadDeclarationAsync_when_not_found_returns_null_and_logs_nothing()
     {
+        using var logs = new ListLoggerProvider();
         var handler = new StubHttpMessageHandler().RespondWith(HttpStatusCode.NotFound, string.Empty);
-        var client = CreateClient(handler);
+        var client = CreateClient(handler, logger: Logger(logs));
 
         var declaration = await client.ReadDeclarationAsync(
             Guid.NewGuid(),
@@ -488,6 +504,7 @@ public class WasteObligationsClientTests
         );
 
         Assert.Null(declaration);
+        Assert.Empty(logs.Messages);
     }
 
     private static StubHttpMessageHandler RespondWithSampleWhere(string original, string replacement)
@@ -505,15 +522,23 @@ public class WasteObligationsClientTests
 
     private static WasteObligationsClient CreateClient(
         StubHttpMessageHandler handler,
-        WasteObligationsOptions? options = null
+        WasteObligationsOptions? options = null,
+        ILogger<WasteObligationsClient>? logger = null
     )
     {
         options ??= ConfiguredOptions();
 
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri(BaseAddress) };
 
-        return new WasteObligationsClient(httpClient, Options.Create(options));
+        return new WasteObligationsClient(
+            httpClient,
+            Options.Create(options),
+            logger ?? NullLogger<WasteObligationsClient>.Instance
+        );
     }
+
+    private static ILogger<WasteObligationsClient> Logger(ILoggerProvider logs) =>
+        new Logger<WasteObligationsClient>(new LoggerFactory([logs]));
 
     private static WasteObligationsOptions ConfiguredOptions(string? xApiKey = null) =>
         new()
