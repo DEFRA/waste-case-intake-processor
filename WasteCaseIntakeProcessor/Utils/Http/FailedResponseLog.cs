@@ -2,7 +2,7 @@ namespace WasteCaseIntakeProcessor.Utils.Http;
 
 /// <summary>
 /// Logs a downstream service's failed response: the method, path and query, status and, when the body is text or JSON,
-/// the body. Never throws.
+/// the body. A body that can't be read is left out rather than thrown; only the caller's own cancellation is passed on.
 /// </summary>
 public static class FailedResponseLog
 {
@@ -52,7 +52,7 @@ public static class FailedResponseLog
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             return body.Length == 0 ? null : body;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        catch (Exception exception) when (IsUnreadableBody(exception, cancellationToken))
         {
             return null;
         }
@@ -66,6 +66,12 @@ public static class FailedResponseLog
 
         return uri.IsAbsoluteUri ? uri.PathAndQuery : uri.OriginalString;
     }
+
+    // A broken body, an invalid charset or a disposed body (InvalidOperationException and its ObjectDisposedException),
+    // or a timeout the caller didn't cause.
+    private static bool IsUnreadableBody(Exception exception, CancellationToken cancellationToken) =>
+        exception is HttpRequestException or IOException or InvalidOperationException
+        || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
 
     private static bool IsText(string? mediaType) =>
         mediaType is not null

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using WasteCaseIntakeProcessor.Test.Intake;
 using WasteCaseIntakeProcessor.Test.Services;
@@ -107,6 +108,83 @@ public class FailedResponseLogTests
     }
 
     [Fact]
+    public async Task Write_with_an_invalid_charset_logs_without_the_body()
+    {
+        using var logs = new ListLoggerProvider();
+        var content = new StringContent("""{"title":"Boom"}""");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("application/json; charset=bogus");
+        using var response = Response(HttpStatusCode.Unauthorized, content);
+
+        await FailedResponseLog.Write(
+            logs.CreateLogger("test"),
+            "Case Management",
+            response.RequestMessage!,
+            response,
+            CancellationToken.None
+        );
+
+        Assert.EndsWith("answered 401 without a text body", Assert.Single(logs.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Write_with_a_disposed_body_logs_without_it()
+    {
+        using var logs = new ListLoggerProvider();
+        using var response = Response(HttpStatusCode.InternalServerError, new StringContent("failed"));
+        response.Content.Dispose();
+
+        await FailedResponseLog.Write(
+            logs.CreateLogger("test"),
+            "Waste Obligations",
+            response.RequestMessage!,
+            response,
+            CancellationToken.None
+        );
+
+        Assert.EndsWith("answered 500 without a text body", Assert.Single(logs.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Write_when_the_body_read_times_out_without_the_caller_cancelling_logs_without_it()
+    {
+        using var logs = new ListLoggerProvider();
+        var content = new StreamContent(new TimingOutStream());
+        content.Headers.ContentType = new("application/json");
+        using var response = Response(HttpStatusCode.InternalServerError, content);
+
+        await FailedResponseLog.Write(
+            logs.CreateLogger("test"),
+            "Case Management",
+            response.RequestMessage!,
+            response,
+            CancellationToken.None
+        );
+
+        Assert.EndsWith("answered 500 without a text body", Assert.Single(logs.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Write_when_the_caller_cancels_passes_the_cancellation_on()
+    {
+        using var logs = new ListLoggerProvider();
+        var content = new StreamContent(new StalledStream());
+        content.Headers.ContentType = new("application/json");
+        using var response = Response(HttpStatusCode.InternalServerError, content);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            FailedResponseLog.Write(
+                logs.CreateLogger("test"),
+                "Case Management",
+                response.RequestMessage!,
+                response,
+                cancellation.Token
+            )
+        );
+    }
+
+    [Fact]
     public async Task Write_with_a_request_without_a_uri_still_logs()
     {
         using var logs = new ListLoggerProvider();
@@ -177,4 +255,13 @@ public class FailedResponseLogTests
                 "https://waste-obligations.test/compliance-declarations?page=1&pageSize=100"
             ),
         };
+
+    // A body read that times out on its own, as HttpClient's timeout does, while the caller hasn't cancelled.
+    private sealed class TimingOutStream : StalledStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(
+                new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.")
+            );
+    }
 }
