@@ -66,7 +66,7 @@ public class CaseIntakeRequestContractTests
 
         Assert.Equal("ACCEPTED", root.GetProperty("initialState").GetString());
         Assert.Equal("2025-11-03T09:15:00+01:00", root.GetProperty("createdAt").GetString());
-        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, root.GetProperty("source").GetString());
+        Assert.Equal("csoc-import", root.GetProperty("source").GetString());
         Assert.Equal("csoc.case.concluded", root.GetProperty("completionEvent").GetProperty("eventType").GetString());
         AssertRequiredFields(root);
     }

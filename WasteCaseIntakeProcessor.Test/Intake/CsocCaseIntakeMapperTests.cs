@@ -180,7 +180,7 @@ public class CsocCaseIntakeMapperTests
         var import = CsocCaseIntakeMapper.MapForImport(declaration);
 
         Assert.Equal(live.CaseType, import.CaseType);
-        Assert.Equal(CsocCaseIntakeMapper.IntakeSource, import.Source);
+        Assert.Equal("csoc-import", import.Source);
         Assert.Equal(live.SourceSystemId, import.SourceSystemId);
         Assert.Equal(live.Nation, import.Nation);
         Assert.Equal(live.OrgId, import.OrgId);
