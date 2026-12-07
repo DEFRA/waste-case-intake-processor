@@ -47,6 +47,25 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
+    public async Task Extract_stages_and_counts_both_cases_of_a_declaration_accepted_then_cancelled()
+    {
+        Respond(Declarations.Of(total: 2, page: 1, CancelledAfterAcceptance("aaa", 5), Valid("bbb", 1, "Submitted")));
+
+        var counts = await Extract();
+
+        var writes = StagedWrites();
+        Assert.Equal(
+            [
+                ("aaa", CsocCaseIntakeMapper.CaseType, "ACCEPTED"),
+                ("aaa", CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, "CANCELLED"),
+                ("bbb", CsocCaseIntakeMapper.CaseType, "SUBMITTED"),
+            ],
+            writes.Select(write => (write.SourceSystemId, write.CaseType, write.State))
+        );
+        Assert.Equal((2, 3, 3, 0), (counts.Fetched, counts.Inserted, counts.Pending, counts.Invalid));
+    }
+
+    [Fact]
     public async Task Extract_stages_a_declaration_that_cant_become_a_case_as_invalid_and_carries_on()
     {
         Respond(Declarations.Of(total: 2, page: 1, """{ "id": "aaa", "version": 1 }""", Valid("bbb", 1, "Submitted")));
@@ -482,6 +501,26 @@ public class DeclarationExtractorTests
               "audit": [
                 { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
                 { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+              ]
+            }
+            """;
+
+    // A declaration accepted and then cancelled: it becomes two cases.
+    private static string CancelledAfterAcceptance(string id, int version) =>
+        $$"""
+            {
+              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
+              "organisation": {
+                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+              },
+              "audit": [
+                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
+                {
+                  "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },
+                  "reason": "Paid twice"
+                }
               ]
             }
             """;

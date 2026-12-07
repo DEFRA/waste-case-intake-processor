@@ -144,33 +144,44 @@ public sealed class DeclarationExtractor(
             // Every declaration read, like Fetched: the check compares these with Waste Obligations' own totals.
             tallies.Add(declaration);
 
-            var stagedCase = DeclarationCase.For(declaration, runId);
-            if (stagedCase.Status == StagedCaseStatus.Invalid)
+            var stagedCases = DeclarationCase.For(declaration, runId);
+            if (stagedCases.Any(stagedCase => stagedCase.Status == StagedCaseStatus.Invalid))
                 tallies.AddInvalid(declaration);
-            var outcome = await cases.Upsert(stagedCase, cancellationToken);
 
-            // Older: a newer version is staged, nothing was written; not counted.
-            if (outcome == StagingUpsertOutcome.Older)
-                continue;
-
-            counts = outcome switch
-            {
-                StagingUpsertOutcome.Inserted => counts with { Inserted = counts.Inserted + 1 },
-                StagingUpsertOutcome.Updated => counts with { Updated = counts.Updated + 1 },
-                _ => counts with { Unchanged = counts.Unchanged + 1 },
-            };
-            counts =
-                stagedCase.Status == StagedCaseStatus.Pending
-                    ? counts with
-                    {
-                        Pending = counts.Pending + 1,
-                    }
-                    : counts with
-                    {
-                        Invalid = counts.Invalid + 1,
-                    };
+            foreach (var stagedCase in stagedCases)
+                counts = await StageCase(stagedCase, counts, cancellationToken);
         }
 
         return counts;
+    }
+
+    private async Task<ExtractCounts> StageCase(
+        StagedCaseWrite stagedCase,
+        ExtractCounts counts,
+        CancellationToken cancellationToken
+    )
+    {
+        var outcome = await cases.Upsert(stagedCase, cancellationToken);
+
+        // Older: a newer version is staged, nothing was written; not counted.
+        if (outcome == StagingUpsertOutcome.Older)
+            return counts;
+
+        counts = outcome switch
+        {
+            StagingUpsertOutcome.Inserted => counts with { Inserted = counts.Inserted + 1 },
+            StagingUpsertOutcome.Updated => counts with { Updated = counts.Updated + 1 },
+            _ => counts with { Unchanged = counts.Unchanged + 1 },
+        };
+
+        return stagedCase.Status == StagedCaseStatus.Pending
+            ? counts with
+            {
+                Pending = counts.Pending + 1,
+            }
+            : counts with
+            {
+                Invalid = counts.Invalid + 1,
+            };
     }
 }
