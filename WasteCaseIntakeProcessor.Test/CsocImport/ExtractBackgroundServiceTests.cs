@@ -26,6 +26,7 @@ public class ExtractBackgroundServiceTests
     };
 
     private static readonly string[] s_importStates = ["ACCEPTED", "CANCELLED", "SUBMITTED"];
+    private static readonly string[] s_cancelledAfterAcceptanceStates = ["CANCELLED"];
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
     private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
@@ -150,7 +151,7 @@ public class ExtractBackgroundServiceTests
             .Received(1)
             .RecordStagedCases(
                 "CSoCCancelledAfterAcceptance",
-                Arg.Is<IReadOnlyCollection<string>>(states => states.SequenceEqual(new[] { "CANCELLED" })),
+                Arg.Is<IReadOnlyCollection<string>>(states => states.SequenceEqual(s_cancelledAfterAcceptanceStates)),
                 check.StagedByCaseType["CSoCCancelledAfterAcceptance"]
             );
         await service.StopAsync(TestContext.Current.CancellationToken);
