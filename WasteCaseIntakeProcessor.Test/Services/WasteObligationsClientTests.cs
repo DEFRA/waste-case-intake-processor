@@ -537,7 +537,7 @@ public class WasteObligationsClientTests
         );
     }
 
-    private static ILogger<WasteObligationsClient> Logger(ILoggerProvider logs) =>
+    private static Logger<WasteObligationsClient> Logger(ILoggerProvider logs) =>
         new Logger<WasteObligationsClient>(new LoggerFactory([logs]));
 
     private static WasteObligationsOptions ConfiguredOptions(string? xApiKey = null) =>
