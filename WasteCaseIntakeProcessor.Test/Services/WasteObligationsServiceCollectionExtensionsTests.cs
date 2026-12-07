@@ -4,8 +4,10 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Polly.Timeout;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
+using WasteCaseIntakeProcessor.Test.Intake;
 
 namespace WasteCaseIntakeProcessor.Test.Services;
 
@@ -163,6 +165,35 @@ public class WasteObligationsServiceCollectionExtensionsTests
         Assert.Single(handler.Requests);
     }
 
+    [Fact]
+    public async Task AddWasteObligationsClient_logs_each_attempt_without_the_body_or_the_credentials()
+    {
+        using var logs = new ListLoggerProvider();
+        var handler = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.ServiceUnavailable)
+            .RespondWith(HttpStatusCode.OK, EmptyPage);
+        var client = BuildClient(Configured("https://waste-obligations.test/"), handler, logs);
+
+        await client.SearchComplianceDeclarations(s_firstPage, TestContext.Current.CancellationToken);
+
+        var messages = string.Join(Environment.NewLine, logs.Messages);
+        Assert.Equal(
+            2,
+            logs.Messages.Count(message => message.StartsWith("Sending HTTP request GET", StringComparison.Ordinal))
+        );
+        // .NET's built-in logging hides the query string (page and filters) by default.
+        Assert.Contains(
+            "GET https://waste-obligations.test/compliance-declarations?*",
+            messages,
+            StringComparison.Ordinal
+        );
+        Assert.Contains("503", messages, StringComparison.Ordinal);
+        Assert.Contains("200", messages, StringComparison.Ordinal);
+        Assert.DoesNotContain("complianceDeclarations", messages, StringComparison.Ordinal);
+        Assert.DoesNotContain(s_clientSecret, messages, StringComparison.Ordinal);
+        Assert.DoesNotContain("Basic ", messages, StringComparison.Ordinal);
+    }
+
     private static Dictionary<string, string?> Configured(string baseAddress) =>
         new()
         {
@@ -175,12 +206,17 @@ public class WasteObligationsServiceCollectionExtensionsTests
 
     private static IWasteObligationsClient BuildClient(
         Dictionary<string, string?> settings,
-        StubHttpMessageHandler handler
+        StubHttpMessageHandler handler,
+        ILoggerProvider? logs = null
     )
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
-        services.AddLogging();
+        services.AddLogging(logging =>
+        {
+            if (logs is not null)
+                logging.AddProvider(logs);
+        });
         services.AddWasteObligationsClient(configuration);
         services
             .AddHttpClient<IWasteObligationsClient, WasteObligationsClient>()
