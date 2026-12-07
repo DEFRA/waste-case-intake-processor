@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using WasteCaseIntakeProcessor.Test.Intake;
+using WasteCaseIntakeProcessor.Test.Services;
 using WasteCaseIntakeProcessor.Utils.Http;
 
 namespace WasteCaseIntakeProcessor.Test.Utils.Http;
@@ -84,6 +85,46 @@ public class FailedResponseLogTests
         );
 
         Assert.EndsWith("answered 503 without a text body", Assert.Single(logs.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Write_when_reading_the_body_fails_logs_without_it()
+    {
+        using var logs = new ListLoggerProvider();
+        var content = new StreamContent(new BrokenStream());
+        content.Headers.ContentType = new("application/json");
+        using var response = Response(HttpStatusCode.InternalServerError, content);
+
+        await FailedResponseLog.Write(
+            logs.CreateLogger("test"),
+            "Waste Obligations",
+            response.RequestMessage!,
+            response,
+            CancellationToken.None
+        );
+
+        Assert.EndsWith("answered 500 without a text body", Assert.Single(logs.Messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Write_with_a_request_without_a_uri_still_logs()
+    {
+        using var logs = new ListLoggerProvider();
+        using var request = new HttpRequestMessage();
+        using var response = new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("failed"),
+        };
+
+        await FailedResponseLog.Write(
+            logs.CreateLogger("test"),
+            "Case Management",
+            request,
+            response,
+            CancellationToken.None
+        );
+
+        Assert.EndsWith("answered 500: failed", Assert.Single(logs.Messages), StringComparison.Ordinal);
     }
 
     [Fact]
