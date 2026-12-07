@@ -26,6 +26,7 @@ public class ExtractBackgroundServiceTests
     };
 
     private static readonly string[] s_importStates = ["ACCEPTED", "CANCELLED", "SUBMITTED"];
+    private static readonly string[] s_cancelledAfterAcceptanceStates = ["CANCELLED"];
 
     private readonly IDeclarationExtractor _extractor = Substitute.For<IDeclarationExtractor>();
     private readonly IStagingRunStore _store = Substitute.For<IStagingRunStore>();
@@ -144,7 +145,14 @@ public class ExtractBackgroundServiceTests
                 Arg.Is<IReadOnlyCollection<string>>(states =>
                     states.Order(StringComparer.Ordinal).SequenceEqual(s_importStates)
                 ),
-                check.Staged
+                check.StagedByCaseType["CSoC"]
+            );
+        _metrics
+            .Received(1)
+            .RecordStagedCases(
+                "CSoCCancelledAfterAcceptance",
+                Arg.Is<IReadOnlyCollection<string>>(states => states.SequenceEqual(s_cancelledAfterAcceptanceStates)),
+                check.StagedByCaseType["CSoCCancelledAfterAcceptance"]
             );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
@@ -524,6 +532,21 @@ public class ExtractBackgroundServiceTests
                 Nation = new Dictionary<string, int>(),
             },
             InvalidIds = new Dictionary<string, StagedIdList>(),
+            StagedByCaseType = new Dictionary<string, StagedRunCounts>
+            {
+                ["CSoC"] = StagedCases(249),
+                ["CSoCCancelledAfterAcceptance"] = StagedCases(1),
+            },
+        };
+
+    private static StagedRunCounts StagedCases(int cases) =>
+        new()
+        {
+            Cases = cases,
+            Status = new Dictionary<string, int>(),
+            State = new Dictionary<string, int>(),
+            InvalidReason = new Dictionary<string, int>(),
+            Nation = new Dictionary<string, int>(),
         };
 
     private void RenewLeaseReturns(bool renewed) =>

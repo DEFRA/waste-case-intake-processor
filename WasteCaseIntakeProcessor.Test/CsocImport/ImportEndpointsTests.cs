@@ -13,6 +13,7 @@ using MongoDB.Driver;
 using NSubstitute;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
@@ -360,10 +361,15 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
-    public async Task Delete_when_run_client_deletes_the_case_types_staged_cases_and_records_the_run()
+    public async Task Delete_when_run_client_deletes_the_imports_staged_cases_of_both_case_types_and_records_the_run()
     {
         await using var factory = CreateFactory();
-        await StageCases(("CSoC", "aaa"), ("CSoC", "bbb"), ("OtherCaseType", "ccc"));
+        await StageCases(
+            ("CSoC", "aaa"),
+            ("CSoC", "bbb"),
+            ("CSoCCancelledAfterAcceptance", "bbb"),
+            ("OtherCaseType", "ccc")
+        );
 
         var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
 
@@ -372,7 +378,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
         );
         Assert.Equal(["runId", "cases"], body.RootElement.EnumerateObject().Select(property => property.Name));
-        Assert.Equal(2, body.RootElement.GetProperty("cases").GetInt32());
+        Assert.Equal(3, body.RootElement.GetProperty("cases").GetInt32());
         var left = Assert.Single(await StagedCases());
         Assert.Equal("OtherCaseType", left["caseType"].AsString);
 
@@ -381,7 +387,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         Assert.Equal("Succeeded", run.GetProperty("status").GetString());
         Assert.Equal("CSoC", run.GetProperty("caseType").GetString());
         Assert.Equal("runner", run.GetProperty("startedBy").GetString());
-        Assert.Equal(2, run.GetProperty("delete").GetProperty("cases").GetInt32());
+        Assert.Equal(3, run.GetProperty("delete").GetProperty("cases").GetInt32());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("extract").ValueKind);
         Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
     }
@@ -434,7 +440,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     {
         var cases = Substitute.For<IStagingCaseStore>();
         cases
-            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .DeleteCaseTypes(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
             .Returns<int>(_ => throw new TimeoutException("Mongo went away"));
         await using var factory = CreateFactory(services => services.AddSingleton(cases));
 
@@ -457,7 +463,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     {
         var cases = Substitute.For<IStagingCaseStore>();
         cases
-            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .DeleteCaseTypes(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
             .Returns<int>(_ => throw new InvalidOperationException("unexpected"));
         await using var factory = CreateFactory(services => services.AddSingleton(cases));
 
@@ -487,7 +493,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             )
             .Returns(false);
         var cases = Substitute.For<IStagingCaseStore>();
-        cases.DeleteCaseType("CSoC", Arg.Any<CancellationToken>()).Returns(3);
+        cases.DeleteCaseTypes(CsocCaseIntakeMapper.ImportCaseTypes, Arg.Any<CancellationToken>()).Returns(3);
         await using var factory = CreateFactory(services => services.AddSingleton(runs).AddSingleton(cases));
 
         var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
@@ -513,7 +519,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             .Returns<bool>(_ => throw new TimeoutException("Mongo went away"));
         var cases = Substitute.For<IStagingCaseStore>();
         cases
-            .DeleteCaseType(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .DeleteCaseTypes(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
             .Returns<int>(_ => throw new TimeoutException("Mongo went away"));
         await using var factory = CreateFactory(services => services.AddSingleton(runs).AddSingleton(cases));
 

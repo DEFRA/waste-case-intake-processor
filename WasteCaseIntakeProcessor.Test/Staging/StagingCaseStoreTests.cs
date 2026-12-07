@@ -9,6 +9,7 @@ namespace WasteCaseIntakeProcessor.Test.Staging;
 public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixture<MongoIntegrationFixture>
 {
     private const string CaseType = "CSoC";
+    private const string SecondCaseType = "SecondCaseType";
     private const string SourceId = "65f1f6570bb08052a8a27b01";
 
     private readonly TestMongoDbClientFactory _factory = new(
@@ -235,7 +236,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
                 cancellationToken: Token
             );
 
-        var marked = await store.MarkNotSeen(CaseType, "run-2", Token);
+        var marked = await store.MarkNotSeen([CaseType], "run-2", Token);
 
         Assert.Equal(2, marked);
         var documents = (await RawDocuments()).ToDictionary(document => document["sourceSystemId"].AsString);
@@ -258,9 +259,9 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     {
         var store = CreateStore();
         await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
-        await store.MarkNotSeen(CaseType, "run-2", Token);
+        await store.MarkNotSeen([CaseType], "run-2", Token);
 
-        var marked = await store.MarkNotSeen(CaseType, "run-3", Token);
+        var marked = await store.MarkNotSeen([CaseType], "run-3", Token);
 
         Assert.Equal(1, marked);
     }
@@ -270,7 +271,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     {
         var store = CreateStore();
         await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
-        await store.MarkNotSeen(CaseType, "run-2", Token);
+        await store.MarkNotSeen([CaseType], "run-2", Token);
 
         var outcome = await store.Upsert(Pending(version: 1, runId: "run-3"), Token);
 
@@ -282,7 +283,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     }
 
     [Fact]
-    public async Task DeleteCaseType_deletes_every_case_of_the_case_type_whatever_its_status_and_no_other()
+    public async Task DeleteCaseTypes_deletes_every_case_of_the_case_type_whatever_its_status_and_no_other()
     {
         var store = CreateStore();
         await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "pending" }, Token);
@@ -309,12 +310,12 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             Token
         );
 
-        var deleted = await store.DeleteCaseType(CaseType, Token);
+        var deleted = await store.DeleteCaseTypes([CaseType], Token);
 
         Assert.Equal(3, deleted);
         var left = Assert.Single(await RawDocuments());
         Assert.Equal("OtherCaseType", left["caseType"].AsString);
-        Assert.Equal(0, await store.DeleteCaseType(CaseType, Token));
+        Assert.Equal(0, await store.DeleteCaseTypes([CaseType], Token));
     }
 
     [Fact]
@@ -348,7 +349,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             Token
         );
 
-        var counts = await store.CountRun(CaseType, "run-2", Token);
+        var counts = await store.CountRun([CaseType], "run-2", Token);
 
         Assert.Equal(3, counts.Cases);
         Assert.Equal(Counts(("Invalid", 1), ("Pending", 2)), counts.Status);
@@ -360,7 +361,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     [Fact]
     public async Task CountRun_for_a_run_that_staged_nothing_is_empty()
     {
-        var counts = await CreateStore().CountRun(CaseType, "run-9", Token);
+        var counts = await CreateStore().CountRun([CaseType], "run-9", Token);
 
         Assert.Equal(0, counts.Cases);
         Assert.Empty(counts.Status);
@@ -398,7 +399,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             Token
         );
 
-        var ids = await store.InvalidIds(CaseType, limit: 2, Token);
+        var ids = await store.InvalidIds([CaseType], limit: 2, Token);
 
         Assert.Equal(["missing-created", "unknown-regulator"], ids.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(3, ids["missing-created"].Count);
@@ -407,6 +408,52 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
         Assert.Equal(1, ids["unknown-regulator"].Count);
         Assert.Equal(["d"], ids["unknown-regulator"].Ids);
         Assert.False(ids["unknown-regulator"].Truncated);
+    }
+
+    [Fact]
+    public async Task The_case_type_methods_cover_every_listed_case_type_and_no_other()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "first" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                SourceSystemId = "first",
+                CaseType = SecondCaseType,
+                State = "CANCELLED",
+                Request = Request("CANCELLED"),
+            },
+            Token
+        );
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-1", reason: "missing-created") with
+            {
+                SourceSystemId = "second",
+                CaseType = SecondCaseType,
+            },
+            Token
+        );
+        await store.Upsert(
+            Pending(version: 1, runId: "run-1") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+        string[] caseTypes = [CaseType, SecondCaseType];
+
+        var counts = await store.CountRun(caseTypes, "run-1", Token);
+        var ids = await store.InvalidIds(caseTypes, limit: 10, Token);
+        var marked = await store.MarkNotSeen(caseTypes, "run-2", Token);
+        var deleted = await store.DeleteCaseTypes(caseTypes, Token);
+
+        Assert.Equal(3, counts.Cases);
+        Assert.Equal(Counts(("ACCEPTED", 1), ("CANCELLED", 1)), counts.State);
+        Assert.Equal(["second"], ids["missing-created"].Ids);
+        Assert.Equal(3, marked);
+        Assert.Equal(3, deleted);
+        Assert.Equal("OtherCaseType", Assert.Single(await RawDocuments())["caseType"].AsString);
     }
 
     [Fact]

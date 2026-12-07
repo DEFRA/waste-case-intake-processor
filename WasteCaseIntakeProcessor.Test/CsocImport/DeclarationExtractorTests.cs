@@ -47,6 +47,40 @@ public class DeclarationExtractorTests
     }
 
     [Fact]
+    public async Task Extract_stages_and_counts_both_cases_of_a_declaration_accepted_then_cancelled()
+    {
+        Respond(Declarations.Of(total: 2, page: 1, CancelledAfterAcceptance("aaa", 5), Valid("bbb", 1, "Submitted")));
+
+        var counts = await Extract();
+
+        var writes = StagedWrites();
+        Assert.Equal(
+            [
+                ("aaa", CsocCaseIntakeMapper.CaseType, "ACCEPTED"),
+                ("aaa", CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, "CANCELLED"),
+                ("bbb", CsocCaseIntakeMapper.CaseType, "SUBMITTED"),
+            ],
+            writes.Select(write => (write.SourceSystemId, write.CaseType, write.State))
+        );
+        Assert.Equal((2, 3, 3, 0), (counts.Fetched, counts.Inserted, counts.Pending, counts.Invalid));
+        Assert.Equal(1, counts.Tallies!["cancelledAfterAcceptance"]["Cancelled"]);
+    }
+
+    [Fact]
+    public async Task Extract_doesnt_tally_a_declaration_accepted_then_cancelled_that_cant_become_its_cases()
+    {
+        var incomplete = CancelledAfterAcceptance("aaa", 5)
+            .Replace("\"user\": { \"email\": \"first@ea.test\" }", "\"user\": {}", StringComparison.Ordinal);
+        Respond(Declarations.Of(total: 1, page: 1, incomplete));
+
+        var counts = await Extract();
+
+        Assert.Equal((0, 1), (counts.Pending, counts.Invalid));
+        Assert.Empty(counts.Tallies!["cancelledAfterAcceptance"]);
+        Assert.Equal(1, counts.Tallies["invalidStatus"]["Cancelled"]);
+    }
+
+    [Fact]
     public async Task Extract_stages_a_declaration_that_cant_become_a_case_as_invalid_and_carries_on()
     {
         Respond(Declarations.Of(total: 2, page: 1, """{ "id": "aaa", "version": 1 }""", Valid("bbb", 1, "Submitted")));
@@ -140,7 +174,7 @@ public class DeclarationExtractorTests
     public async Task Extract_after_a_complete_read_renews_the_lease_and_marks_the_cases_it_did_not_see()
     {
         Respond(Declarations.Page(3, total: 3));
-        _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>()).Returns(2);
+        _cases.MarkNotSeen(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>()).Returns(2);
 
         var counts = await Extract();
 
@@ -153,7 +187,7 @@ public class DeclarationExtractorTests
                 Arg.Is<ExtractCounts?>(saved => saved!.TotalAtEnd == 3),
                 Arg.Any<CancellationToken>()
             );
-            _cases.MarkNotSeen(CsocCaseIntakeMapper.CaseType, RunId, Arg.Any<CancellationToken>());
+            _cases.MarkNotSeen(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>());
         });
     }
 
@@ -482,6 +516,29 @@ public class DeclarationExtractorTests
               "audit": [
                 { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
                 { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+              ]
+            }
+            """;
+
+    // A declaration accepted and then cancelled: it becomes two cases.
+    private static string CancelledAfterAcceptance(string id, int version) =>
+        $$"""
+            {
+              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
+              "organisation": {
+                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+              },
+              "audit": [
+                {
+                  "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z",
+                  "user": { "email": "producer@acme.test" }
+                },
+                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
+                {
+                  "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },
+                  "reason": "Paid twice"
+                }
               ]
             }
             """;

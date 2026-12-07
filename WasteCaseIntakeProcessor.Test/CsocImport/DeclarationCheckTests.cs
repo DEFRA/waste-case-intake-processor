@@ -1,6 +1,7 @@
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 using WasteCaseIntakeProcessor.Staging;
 
@@ -25,10 +26,13 @@ public class DeclarationCheckTests
                 )
             );
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
+        CountRunOf(CsocCaseIntakeMapper.CaseType)
+            .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
+        CountRunOf(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType).Returns(Staged(cases: 0));
         _cases
-            .InvalidIds("CSoC", DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
+            .InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
             .Returns(new Dictionary<string, StagedIdList>());
     }
 
@@ -128,7 +132,7 @@ public class DeclarationCheckTests
     public async Task Check_when_the_run_staged_fewer_cases_than_it_read_flags_the_staged_row()
     {
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 9, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
 
         var check = await Check(Read());
@@ -152,7 +156,7 @@ public class DeclarationCheckTests
             ),
         };
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 2), ("CANCELLED", 1)));
 
         var matching = await Check(read);
@@ -166,7 +170,7 @@ public class DeclarationCheckTests
 
         // A declaration read as Submitted staged in the wrong state.
         _cases
-            .CountRun("CSoC", RunId, Arg.Any<CancellationToken>())
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
             .Returns(Staged(cases: 10, ("SUBMITTED", 5), ("ACCEPTED", 3), ("CANCELLED", 1)));
 
         var wrong = await Check(read);
@@ -178,6 +182,53 @@ public class DeclarationCheckTests
                 .Rows.Where(row => row.Dimension == "state" && !row.Match)
                 .Select(row => (row.Value, row.Expected, row.Actual))
         );
+    }
+
+    [Fact]
+    public async Task Check_expects_an_extra_accepted_case_for_each_declaration_accepted_then_cancelled()
+    {
+        var read = Read() with
+        {
+            Tallies = Tallies(
+                status: [("Submitted", 6), ("Accepted", 3), ("Cancelled", 1)],
+                registrationType: [("DirectProducer", 7), ("ComplianceScheme", 3)],
+                country: [("GB-ENG", 8), ("GB-WLS", 1), ("missing", 1)],
+                obligationYear: [("2025", 4), ("2026", 6)],
+                cancelledAfterAcceptance: [("Cancelled", 1)]
+            ),
+        };
+        _cases
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 11, ("SUBMITTED", 6), ("ACCEPTED", 4), ("CANCELLED", 1)));
+
+        var check = await Check(read);
+
+        Assert.Equal(
+            [
+                ("staged", "cases", 11, 11),
+                ("state", "SUBMITTED", 6, 6),
+                ("state", "ACCEPTED", 4, 4),
+                ("state", "CANCELLED", 1, 1),
+            ],
+            check
+                .Rows.Where(row => row.Dimension is "staged" or "state")
+                .Select(row => (row.Dimension, row.Value, row.Expected, row.Actual))
+        );
+    }
+
+    [Fact]
+    public async Task Check_carries_the_staged_counts_of_each_case_type()
+    {
+        var csoc = Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 4));
+        var cancelledAfterAcceptance = Staged(cases: 1, ("CANCELLED", 1));
+        CountRunOf(CsocCaseIntakeMapper.CaseType).Returns(csoc);
+        CountRunOf(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType).Returns(cancelledAfterAcceptance);
+
+        var check = await Check(Read());
+
+        Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], check.StagedByCaseType.Keys);
+        Assert.Same(csoc, check.StagedByCaseType["CSoC"]);
+        Assert.Same(cancelledAfterAcceptance, check.StagedByCaseType["CSoCCancelledAfterAcceptance"]);
     }
 
     [Fact]
@@ -223,7 +274,7 @@ public class DeclarationCheckTests
                 Truncated = false,
             },
         };
-        _cases.InvalidIds("CSoC", 1000, Arg.Any<CancellationToken>()).Returns(ids);
+        _cases.InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, 1000, Arg.Any<CancellationToken>()).Returns(ids);
 
         var check = await Check(Read());
 
@@ -273,17 +324,27 @@ public class DeclarationCheckTests
         (string, int)[] registrationType,
         (string, int)[] country,
         (string, int)[] obligationYear,
-        (string, int)[]? invalidStatus = null
+        (string, int)[]? invalidStatus = null,
+        (string, int)[]? cancelledAfterAcceptance = null
     ) =>
         new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal)
         {
             ["invalidStatus"] = Counts(invalidStatus ?? []),
+            ["cancelledAfterAcceptance"] = Counts(cancelledAfterAcceptance ?? []),
             ["status"] = Counts(status),
             ["registrationType"] = Counts(registrationType),
             ["country"] = Counts(country),
             ["obligationYear"] = Counts(obligationYear),
             ["regulator"] = Counts([("Environment Agency", 10)]),
         };
+
+    // The store's count of one case type for the run.
+    private Task<StagedRunCounts> CountRunOf(string caseType) =>
+        _cases.CountRun(
+            Arg.Is<IReadOnlyCollection<string>>(caseTypes => caseTypes.SequenceEqual(new[] { caseType })),
+            RunId,
+            Arg.Any<CancellationToken>()
+        );
 
     private static Dictionary<string, int> Counts((string Value, int Count)[] counts) =>
         counts.ToDictionary(count => count.Value, count => count.Count, StringComparer.Ordinal);

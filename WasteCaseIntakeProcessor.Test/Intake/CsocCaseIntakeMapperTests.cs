@@ -190,6 +190,56 @@ public class CsocCaseIntakeMapperTests
         Assert.Equal(live.CompletionEvent.Payload.GetRawText(), import.CompletionEvent.Payload.GetRawText());
     }
 
+    [Theory]
+    [InlineData("Cancelled", new[] { "Submitted", "Accepted", "Cancelled" }, true)]
+    [InlineData("Cancelled", new[] { "Submitted", "Cancelled" }, false)]
+    [InlineData("Accepted", new[] { "Submitted", "Accepted" }, false)]
+    [InlineData("Submitted", new[] { "Submitted" }, false)]
+    public void IsCancelledAfterAcceptance_when_cancelled_with_an_acceptance_in_its_audit(
+        string status,
+        string[] actions,
+        bool expected
+    )
+    {
+        var declaration = ImportDeclaration(status) with
+        {
+            Audit = [.. actions.Select(action => new DeclarationAuditEntry(Action: action))],
+        };
+
+        Assert.Equal(expected, CsocCaseIntakeMapper.IsCancelledAfterAcceptance(declaration));
+    }
+
+    [Fact]
+    public void MapCancelledAfterAcceptanceForImport_gives_an_accepted_csoc_case_and_a_cancelled_case_of_the_new_type()
+    {
+        var declaration = ImportDeclaration("Cancelled");
+
+        var (accepted, cancelled) = CsocCaseIntakeMapper.MapCancelledAfterAcceptanceForImport(declaration);
+
+        var single = CsocCaseIntakeMapper.MapForImport(declaration);
+        Assert.Equal(("CSoC", "ACCEPTED"), (accepted.CaseType, accepted.InitialState));
+        Assert.Equal(("CSoCCancelledAfterAcceptance", "CANCELLED"), (cancelled.CaseType, cancelled.InitialState));
+        Assert.All(
+            new[] { accepted, cancelled },
+            request =>
+            {
+                Assert.Equal(single.SourceSystemId, request.SourceSystemId);
+                Assert.Equal(declaration.Created, request.CreatedAt);
+                Assert.Equal(CsocCaseIntakeMapper.ImportSource, request.Source);
+                Assert.Equal(single.Nation, request.Nation);
+                Assert.Equal(single.OrgId, request.OrgId);
+                Assert.Equal(single.ProducerType, request.ProducerType);
+                Assert.Equal(single.DisplayData, request.DisplayData);
+            }
+        );
+    }
+
+    [Fact]
+    public void ImportCaseTypes_are_csoc_and_cancelled_after_acceptance()
+    {
+        Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], CsocCaseIntakeMapper.ImportCaseTypes);
+    }
+
     [Fact]
     public void Map_for_live_intake_sets_no_bulk_load_fields()
     {

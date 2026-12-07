@@ -37,7 +37,7 @@ public class DeclarationCaseTests
     {
         var declaration = Declaration(status);
 
-        var staged = DeclarationCase.For(declaration, RunId);
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
 
         Assert.Equal(CsocCaseIntakeMapper.CaseType, staged.CaseType);
         Assert.Equal(declaration.Id, staged.SourceSystemId);
@@ -54,7 +54,7 @@ public class DeclarationCaseTests
     }
 
     [Fact]
-    public void For_accepted_then_cancelled_stages_one_cancelled_case_with_the_cancellation_note()
+    public void For_accepted_then_cancelled_stages_an_accepted_csoc_case_and_a_cancelled_case_of_the_new_type()
     {
         var declaration = Declaration("Cancelled") with
         {
@@ -68,11 +68,52 @@ public class DeclarationCaseTests
 
         var staged = DeclarationCase.For(declaration, RunId);
 
-        Assert.Equal("CANCELLED", staged.State);
+        Assert.Equal(2, staged.Count);
+        var (accepted, cancelled) = (staged[0], staged[1]);
+        Assert.Equal(CsocCaseIntakeMapper.CaseType, accepted.CaseType);
+        Assert.Equal("ACCEPTED", accepted.State);
+        Assert.Equal(
+            "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.",
+            accepted.DecisionNote
+        );
+        Assert.Equal(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, cancelled.CaseType);
+        Assert.Equal("CANCELLED", cancelled.State);
         Assert.Equal(
             "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
-            staged.DecisionNote
+            cancelled.DecisionNote
         );
+        Assert.All(
+            staged,
+            row =>
+            {
+                Assert.Equal(StagedCaseStatus.Pending, row.Status);
+                Assert.Equal(declaration.Id, row.SourceSystemId);
+                Assert.Equal(declaration.Version, row.SourceVersion);
+                Assert.Equal(RunId, row.RunId);
+                Assert.Equal(row.CaseType, row.Request!["caseType"].AsString);
+                Assert.Equal(row.State, row.Request["initialState"].AsString);
+                Assert.Equal("2025-11-03T09:15:00+00:00", row.Request["createdAt"].AsString);
+            }
+        );
+    }
+
+    [Fact]
+    public void For_accepted_then_cancelled_without_a_complete_acceptance_stages_one_invalid_csoc_case()
+    {
+        var declaration = Declaration("Cancelled") with
+        {
+            Audit =
+            [
+                new DeclarationAuditEntry(Action: "Accepted"),
+                Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", "Paid twice"),
+            ],
+        };
+
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
+
+        Assert.Equal(CsocCaseIntakeMapper.CaseType, staged.CaseType);
+        Assert.Equal(StagedCaseStatus.Invalid, staged.Status);
+        Assert.Equal("incomplete-decision-audit", staged.InvalidReason);
     }
 
     [Fact]
@@ -93,7 +134,7 @@ public class DeclarationCaseTests
             NullLogger<CaseManagementClient>.Instance
         );
 
-        var staged = DeclarationCase.For(declaration, RunId);
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
         await client.CreateCaseAsync(
             CsocCaseIntakeMapper.MapForImport(declaration),
             TestContext.Current.CancellationToken
@@ -167,7 +208,7 @@ public class DeclarationCaseTests
     {
         var declaration = s_invalidDeclarations[reason];
 
-        var staged = DeclarationCase.For(declaration, RunId);
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
 
         Assert.Equal(StagedCaseStatus.Invalid, staged.Status);
         Assert.Equal(reason, staged.InvalidReason);
@@ -188,7 +229,7 @@ public class DeclarationCaseTests
             Audit = [],
         };
 
-        Assert.Equal("unknown-regulator", DeclarationCase.For(declaration, RunId).InvalidReason);
+        Assert.Equal("unknown-regulator", Assert.Single(DeclarationCase.For(declaration, RunId)).InvalidReason);
     }
 
     private static ComplianceDeclaration Declaration(string status) =>
@@ -200,12 +241,20 @@ public class DeclarationCaseTests
             ObligationYear: 2026,
             ObligationCoveragePercentage: 87.30m,
             Organisation: Organisation(),
-            Audit:
-            [
-                Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test"),
-                Entry("Accepted", "2026-02-10T14:30:00Z", "regulator@ea.test"),
-                Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test", "Submitted in error"),
-            ]
+            Audit: status switch
+            {
+                "Accepted" =>
+                [
+                    Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test"),
+                    Entry("Accepted", "2026-02-10T14:30:00Z", "regulator@ea.test"),
+                ],
+                "Cancelled" =>
+                [
+                    Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test"),
+                    Entry("Cancelled", "2026-02-11T09:00:00Z", "regulator@ea.test", "Submitted in error"),
+                ],
+                _ => [Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test")],
+            }
         );
 
     private static DeclarationOrganisation Organisation() =>

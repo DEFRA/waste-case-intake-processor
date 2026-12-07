@@ -17,6 +17,7 @@ public sealed class DeclarationTallies
     public const string Country = "country";
     public const string Regulator = "regulator";
     public const string InvalidStatus = "invalidStatus";
+    public const string CancelledAfterAcceptance = "cancelledAfterAcceptance";
 
     public const string Missing = "missing";
     public const string Unknown = "unknown";
@@ -33,6 +34,7 @@ public sealed class DeclarationTallies
         [Country] = new(StringComparer.Ordinal),
         [Regulator] = new(StringComparer.Ordinal),
         [InvalidStatus] = new(StringComparer.Ordinal),
+        [CancelledAfterAcceptance] = new(StringComparer.Ordinal),
     };
 
     public void Add(ComplianceDeclaration declaration)
@@ -56,6 +58,13 @@ public sealed class DeclarationTallies
     /// </summary>
     public void AddInvalid(ComplianceDeclaration declaration) =>
         Count(InvalidStatus, OneOf(declaration.Status, s_statuses));
+
+    /// <summary>
+    /// Counts a declaration cancelled after it was accepted that became its two cases, by its status, so the check can
+    /// expect an extra accepted case for each.
+    /// </summary>
+    public void AddCancelledAfterAcceptance(ComplianceDeclaration declaration) =>
+        Count(CancelledAfterAcceptance, OneOf(declaration.Status, s_statuses));
 
     /// <summary>A copy of the counts so far, per dimension and value.</summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> Snapshot() =>

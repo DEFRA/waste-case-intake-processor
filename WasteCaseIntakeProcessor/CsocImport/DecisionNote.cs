@@ -33,6 +33,14 @@ public static class DecisionNote
         return note?.Length > MaxLength ? throw new IntakeEventProcessingException("decision-note-too-long") : note;
     }
 
+    /// <summary>
+    /// The acceptance note for a declaration cancelled after it was accepted: the accepted case's note, from the last
+    /// acceptance in its audit. Throws <see cref="IntakeEventProcessingException"/> with the reason when it can't be
+    /// built.
+    /// </summary>
+    public static string ForAcceptance(ComplianceDeclaration declaration) =>
+        For(declaration with { Status = "Accepted" })!;
+
     // "{email} on {time}", the time in UTC (ISO 8601, to the second).
     private static string Decided(ComplianceDeclaration declaration)
     {

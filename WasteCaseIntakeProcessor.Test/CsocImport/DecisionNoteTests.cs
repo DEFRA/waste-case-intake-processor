@@ -62,6 +62,22 @@ public class DecisionNoteTests
     }
 
     [Fact]
+    public void ForAcceptance_of_accepted_then_cancelled_names_who_accepted_it_and_when()
+    {
+        var declaration = Declaration(
+            "Cancelled",
+            s_submitted,
+            Entry("Accepted", "2026-02-10T14:30:00Z", "first@ea.test"),
+            Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", "Paid twice")
+        );
+
+        Assert.Equal(
+            "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.",
+            DecisionNote.ForAcceptance(declaration)
+        );
+    }
+
+    [Fact]
     public void For_uses_the_last_audit_entry_for_the_status()
     {
         var declaration = Declaration(

@@ -20,6 +20,13 @@ public sealed class ExtractBackgroundService(
 ) : StartupBackgroundService(startup)
 {
     // Recording an outcome while the service stops can't use the stopping token, which is already cancelled.
+    private static void RecordMetrics(IServiceScope scope, StagingCheck check)
+    {
+        var metrics = scope.ServiceProvider.GetRequiredService<IStagingMetrics>();
+        foreach (var (caseType, staged) in check.StagedByCaseType)
+            metrics.RecordStagedCases(caseType, CsocCaseIntakeMapper.ImportStatesByCaseType[caseType], staged);
+    }
+
     private static readonly TimeSpan s_recordTimeout = TimeSpan.FromSeconds(10);
 
     protected override async Task ExecuteAfterStartup(CancellationToken stoppingToken)
@@ -75,13 +82,7 @@ public sealed class ExtractBackgroundService(
             {
                 LogFinished(run, counts, check, incomplete, duration.ElapsedMilliseconds);
                 if (check is not null)
-                    scope
-                        .ServiceProvider.GetRequiredService<IStagingMetrics>()
-                        .RecordStagedCases(
-                            CsocCaseIntakeMapper.CaseType,
-                            CsocCaseIntakeMapper.ImportStates,
-                            check.Staged
-                        );
+                    RecordMetrics(scope, check);
             }
         }
         catch (Exception exception) when (exception is StagingRunLostException || lease.Lost)
