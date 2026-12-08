@@ -5,6 +5,7 @@ using MongoDB.Driver;
 using WasteCaseIntakeProcessor.Authentication;
 using WasteCaseIntakeProcessor.Config;
 using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Load;
 using WasteCaseIntakeProcessor.Staging;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
@@ -17,6 +18,7 @@ public static class ImportEndpoints
         var import = admin.MapGroup("/import");
 
         import.MapPost("/extract", StartExtract).RequireAuthorization(PolicyNames.Run);
+        import.MapPost("/load", StartLoad).RequireAuthorization(PolicyNames.Run);
         import.MapGet("/runs/{runId}", GetRun).RequireAuthorization(PolicyNames.Read);
         import.MapDelete("/staging", DeleteStaging).RequireAuthorization(PolicyNames.Run);
     }
@@ -61,6 +63,13 @@ public static class ImportEndpoints
         // prefix in front of /admin. CIP can't build an absolute URL, as it only knows its own internal address.
         return Results.Accepted($"runs/{run.Id}", new { runId = run.Id });
     }
+
+    // The load itself is the import's; this maps it for CSoC.
+    private static Task<IResult> StartLoad(
+        HttpContext context,
+        [FromServices] LoadRuns runs,
+        [FromServices] IOptions<CaseManagementOptions> caseManagement
+    ) => LoadEndpoint.Start(context, CsocImportDefinition.Value, runs, caseManagement.Value);
 
     private static async Task<IResult> GetRun(string runId, HttpContext context, CancellationToken cancellationToken)
     {
@@ -195,6 +204,7 @@ public static class ImportEndpoints
         DateTime? FinishedAt,
         ExtractCounts? Extract,
         DeleteCounts? Delete,
+        LoadCounts? Load,
         StagingCheck? Check,
         StagingRunError? Error
     )
@@ -210,6 +220,7 @@ public static class ImportEndpoints
                 run.FinishedAt,
                 run.Extract,
                 run.Delete,
+                run.Load,
                 run.Check,
                 run.Error
             );

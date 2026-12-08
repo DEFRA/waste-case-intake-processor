@@ -1,0 +1,158 @@
+using System.Diagnostics;
+using WasteCaseIntakeProcessor.Staging;
+using WasteCaseIntakeProcessor.Startup;
+
+namespace WasteCaseIntakeProcessor.Load;
+
+/// <summary>
+/// Runs the load runs started from the admin endpoint on this instance, one at a time, after start-up is complete:
+/// sends each pending or failed case of the extract run to Case Management, records the outcome on the staged case, and
+/// the counts on the run. Renews the run's lease after each case, which takes at most two Case Management calls.
+/// </summary>
+public sealed class LoadBackgroundService(
+    ApplicationStartup startup,
+    LoadRuns runs,
+    IServiceScopeFactory scopeFactory,
+    ILogger<LoadBackgroundService> logger
+) : StartupBackgroundService(startup)
+{
+    // Recording an outcome while the service stops can't use the stopping token, which is already cancelled.
+    private static readonly TimeSpan s_recordTimeout = TimeSpan.FromSeconds(10);
+
+    protected override async Task ExecuteAfterStartup(CancellationToken stoppingToken)
+    {
+        await foreach (var run in runs.ReadAll(stoppingToken))
+            await Process(run, stoppingToken);
+    }
+
+    private async Task Process(LoadRun run, CancellationToken stoppingToken)
+    {
+        var duration = Stopwatch.StartNew();
+        var counts = new LoadCounts { ExtractRunId = run.ExtractRunId };
+        using var scope = scopeFactory.CreateScope();
+        var cases = scope.ServiceProvider.GetRequiredService<IStagingCaseStore>();
+        var runStore = scope.ServiceProvider.GetRequiredService<IStagingRunStore>();
+        var loader = scope.ServiceProvider.GetRequiredService<IStagedCaseLoader>();
+        try
+        {
+            var toLoad = await cases.ToLoad(run.Import.CaseTypes, run.ExtractRunId, stoppingToken);
+            foreach (var stagedCase in toLoad)
+            {
+                var load = await loader.Load(run.Import, stagedCase, stoppingToken);
+                await cases.RecordOutcome(stagedCase.Id, load.Outcome, stoppingToken);
+                counts = Add(counts, load);
+                if (!await runStore.RenewLease(run.RunId, progress: null, stoppingToken))
+                    throw new StagingRunLostException(run.RunId);
+            }
+
+            if (await Record(runStore, run, StagingRunStatus.Succeeded, counts, error: null))
+                LogFinished(run, counts, duration.ElapsedMilliseconds);
+        }
+        catch (StagingRunLostException exception)
+        {
+            logger.LogWarning(
+                exception,
+                "{Import} load run {RunId} stopped after {DurationMs} ms: its lease lapsed and another run has taken over",
+                run.Import.Name,
+                run.RunId,
+                duration.ElapsedMilliseconds
+            );
+        }
+        catch (OperationCanceledException exception) when (stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                exception,
+                "{Import} load run {RunId} stopped after {DurationMs} ms because the service is stopping",
+                run.Import.Name,
+                run.RunId,
+                duration.ElapsedMilliseconds
+            );
+            await Record(runStore, run, StagingRunStatus.Interrupted, counts, error: null);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "{Import} load run {RunId} failed after {DurationMs} ms: {ErrorType}",
+                run.Import.Name,
+                run.RunId,
+                duration.ElapsedMilliseconds,
+                exception.GetType().Name
+            );
+            await Record(
+                runStore,
+                run,
+                StagingRunStatus.Failed,
+                counts,
+                new StagingRunError { Type = exception.GetType().Name }
+            );
+        }
+    }
+
+    private static LoadCounts Add(LoadCounts counts, StagedCaseLoad load) =>
+        counts with
+        {
+            Sent = counts.Sent + 1,
+            Created = counts.Created + (load.Outcome.Status == StagedCaseStatus.Created ? 1 : 0),
+            AlreadyExists = counts.AlreadyExists + (load.Outcome.Status == StagedCaseStatus.AlreadyExists ? 1 : 0),
+            StateMismatch = counts.StateMismatch + (load.Outcome.Status == StagedCaseStatus.StateMismatch ? 1 : 0),
+            Failed = counts.Failed + (load.Outcome.Status == StagedCaseStatus.Failed ? 1 : 0),
+            NotesAdded = counts.NotesAdded + (load.NoteAddedNow ? 1 : 0),
+        };
+
+    /// <summary>Records the outcome. True if it was recorded; a failure to record is logged, not thrown.</summary>
+    private async Task<bool> Record(
+        IStagingRunStore runStore,
+        LoadRun run,
+        StagingRunStatus status,
+        LoadCounts counts,
+        StagingRunError? error
+    )
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(s_recordTimeout);
+            var recorded = await runStore.FinishLoad(run.RunId, status, counts, error, timeout.Token);
+            if (!recorded)
+                logger.LogWarning(
+                    "{Import} load run {RunId} ended {Status}, but it is no longer running: its lease lapsed and another run has taken over",
+                    run.Import.Name,
+                    run.RunId,
+                    status
+                );
+
+            return recorded;
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                exception,
+                "{Import} load run {RunId} ended {Status}, but recording it failed: {ErrorType}",
+                run.Import.Name,
+                run.RunId,
+                status,
+                exception.GetType().Name
+            );
+            return false;
+        }
+    }
+
+    private void LogFinished(LoadRun run, LoadCounts counts, long durationMs)
+    {
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation(
+                "{Import} load run {RunId} started by {StartedBy} finished: extract run {ExtractRunId}, sent {Sent}; {Created} created, {AlreadyExists} already existed, {StateMismatch} in another state, {Failed} failed; {NotesAdded} notes added; {DurationMs} ms",
+                run.Import.Name,
+                run.RunId,
+                run.StartedBy,
+                counts.ExtractRunId,
+                counts.Sent,
+                counts.Created,
+                counts.AlreadyExists,
+                counts.StateMismatch,
+                counts.Failed,
+                counts.NotesAdded,
+                durationMs
+            );
+    }
+}
