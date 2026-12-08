@@ -359,6 +359,134 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     }
 
     [Fact]
+    public async Task CountRun_counts_loaded_cases_in_their_state_and_nation()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "a" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-2") with
+            {
+                SourceSystemId = "b",
+                Request = Request("ACCEPTED", nation: "WALES"),
+            },
+            Token
+        );
+        await Load("b", new StagedCaseOutcome(StagedCaseStatus.Created, "case-b", "ACCEPTED", true, null));
+
+        var counts = await store.CountRun([CaseType], "run-2", Token);
+
+        Assert.Equal(Counts(("Pending", 1), ("Created", 1)), counts.Status);
+        Assert.Equal(Counts(("ACCEPTED", 2)), counts.State);
+        Assert.Equal(Counts(("ENGLAND", 1), ("WALES", 1)), counts.Nation);
+    }
+
+    [Fact]
+    public async Task ToLoad_returns_the_runs_pending_and_failed_cases_of_the_case_types_in_case_type_and_id_order()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "c" }, Token);
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "a" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-2") with
+            {
+                SourceSystemId = "a",
+                CaseType = SecondCaseType,
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "failed" }, Token);
+        await Load("failed", new StagedCaseOutcome(StagedCaseStatus.Failed, null, null, false, "http-500"));
+        await store.Upsert(Pending(version: 1, runId: "run-2") with { SourceSystemId = "created" }, Token);
+        await Load("created", new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "ACCEPTED", true, null));
+        await store.Upsert(
+            Invalid(version: 1, runId: "run-2", reason: "missing-created") with
+            {
+                SourceSystemId = "invalid",
+            },
+            Token
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "not-seen" }, Token);
+        await store.Upsert(
+            Pending(version: 1, runId: "run-2") with
+            {
+                SourceSystemId = "other",
+                CaseType = "OtherCaseType",
+            },
+            Token
+        );
+
+        var toLoad = await store.ToLoad([CaseType, SecondCaseType], "run-2", Token);
+
+        Assert.Equal(
+            [(CaseType, "a"), (CaseType, "c"), (CaseType, "failed"), (SecondCaseType, "a")],
+            toLoad.Select(stagedCase => (stagedCase.CaseType, stagedCase.SourceSystemId))
+        );
+        Assert.Equal(Request("ACCEPTED"), toLoad[0].Request);
+    }
+
+    [Fact]
+    public async Task RecordOutcome_writes_the_status_case_state_note_flag_and_error()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        var stagedCase = Assert.Single(await store.ToLoad([CaseType], "run-1", Token));
+
+        await store.RecordOutcome(
+            stagedCase.Id,
+            new StagedCaseOutcome(StagedCaseStatus.Failed, "case-1", "ACCEPTED", false, "note: http-502"),
+            Token
+        );
+
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Failed", document["status"].AsString);
+        Assert.Equal("case-1", document["caseId"].AsString);
+        Assert.Equal("ACCEPTED", document["caseState"].AsString);
+        Assert.False(document["noteAdded"].AsBoolean);
+        Assert.Equal("note: http-502", document["loadError"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_when_the_version_changes_after_a_load_keeps_the_case_and_note_flag_and_makes_it_pending()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        await Load(SourceId, new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "ACCEPTED", true, null));
+
+        var outcome = await store.Upsert(
+            Pending(version: 2, runId: "run-2") with
+            {
+                State = "CANCELLED",
+                Request = Request("CANCELLED"),
+            },
+            Token
+        );
+
+        Assert.Equal(StagingUpsertOutcome.Updated, outcome);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Pending", document["status"].AsString);
+        Assert.Equal("CANCELLED", document["state"].AsString);
+        Assert.Equal("case-1", document["caseId"].AsString);
+        Assert.True(document["noteAdded"].AsBoolean);
+        Assert.Equal(StagedCaseStatus.Pending, Assert.Single(await store.ToLoad([CaseType], "run-2", Token)).Status);
+    }
+
+    [Fact]
+    public async Task Upsert_when_nothing_changed_after_a_load_keeps_the_loaded_status_and_records_the_run()
+    {
+        var store = CreateStore();
+        await store.Upsert(Pending(version: 1, runId: "run-1"), Token);
+        await Load(SourceId, new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "ACCEPTED", true, null));
+
+        var outcome = await store.Upsert(Pending(version: 1, runId: "run-2"), Token);
+
+        Assert.Equal(StagingUpsertOutcome.Unchanged, outcome);
+        var document = Assert.Single(await RawDocuments());
+        Assert.Equal("Created", document["status"].AsString);
+        Assert.Equal("run-2", document["lastSeenRunId"].AsString);
+        Assert.Empty(await store.ToLoad([CaseType], "run-2", Token));
+    }
+
+    [Fact]
     public async Task CountRun_for_a_run_that_staged_nothing_is_empty()
     {
         var counts = await CreateStore().CountRun([CaseType], "run-9", Token);
@@ -477,6 +605,20 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
 
     private async Task<List<BsonDocument>> RawDocuments() =>
         await Collection().Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(Token);
+
+    // Records a load outcome on the CSoC case with the source id, as a load does.
+    private async Task Load(string sourceSystemId, StagedCaseOutcome outcome)
+    {
+        var id = (
+            await Collection()
+                .Find(
+                    Builders<BsonDocument>.Filter.Eq("caseType", CaseType)
+                        & Builders<BsonDocument>.Filter.Eq("sourceSystemId", sourceSystemId)
+                )
+                .SingleAsync(Token)
+        )["_id"].AsObjectId;
+        await CreateStore().RecordOutcome(id, outcome, Token);
+    }
 
     private static StagedCaseWrite Pending(int version, string runId) =>
         new(

@@ -63,13 +63,13 @@ public sealed record StagedRunCounts
 
     public required IReadOnlyDictionary<string, int> Status { get; init; }
 
-    /// <summary>Pending cases by the Case Management state they start in.</summary>
+    /// <summary>Cases that aren't invalid, by the Case Management state they start in.</summary>
     public required IReadOnlyDictionary<string, int> State { get; init; }
 
     /// <summary>Invalid cases by reason.</summary>
     public required IReadOnlyDictionary<string, int> InvalidReason { get; init; }
 
-    /// <summary>Pending cases by the nation in their Case Management request.</summary>
+    /// <summary>Cases that aren't invalid, by the nation in their Case Management request.</summary>
     public required IReadOnlyDictionary<string, int> Nation { get; init; }
 }
 

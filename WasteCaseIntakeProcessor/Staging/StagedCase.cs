@@ -39,6 +39,18 @@ public sealed record StagedCase
     public string? DecisionNote { get; init; }
 
     public required string LastSeenRunId { get; init; }
+
+    /// <summary>The Case Management case a load created or found; kept when a later extract replaces the case.</summary>
+    public string? CaseId { get; init; }
+
+    /// <summary>The state Case Management returned for the case.</summary>
+    public string? CaseState { get; init; }
+
+    /// <summary>Whether the decision note is on the case; kept when a later extract replaces the case.</summary>
+    public bool NoteAdded { get; init; }
+
+    /// <summary>Why the last load of the case failed.</summary>
+    public string? LoadError { get; init; }
 }
 
 /// <summary>Where a staged case is.</summary>
@@ -49,7 +61,28 @@ public enum StagedCaseStatus
 
     /// <summary>Can't be created; see the reason.</summary>
     Invalid,
+
+    /// <summary>A load created it in Case Management in its state.</summary>
+    Created,
+
+    /// <summary>Case Management already had it, in its state.</summary>
+    AlreadyExists,
+
+    /// <summary>Case Management has it in another state; left as it is.</summary>
+    StateMismatch,
+
+    /// <summary>The last load couldn't create it or add its note; the next load tries again.</summary>
+    Failed,
 }
+
+/// <summary>What a load did with a staged case.</summary>
+public sealed record StagedCaseOutcome(
+    StagedCaseStatus Status,
+    string? CaseId,
+    string? CaseState,
+    bool NoteAdded,
+    string? LoadError
+);
 
 /// <summary>What a run worked out for one source record. Invalid when it has a reason.</summary>
 public sealed record StagedCaseWrite(

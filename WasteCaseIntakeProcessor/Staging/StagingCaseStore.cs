@@ -25,7 +25,21 @@ public interface IStagingCaseStore
     Task<int> DeleteCaseTypes(IReadOnlyCollection<string> caseTypes, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Counts the cases of the case types the run saw, together: all, and by status, state, invalid reason and nation.
+    /// The cases of the case types a load sends: those the run saw that are pending or failed a load, in case type and
+    /// source id order.
+    /// </summary>
+    Task<IReadOnlyList<StagedCase>> ToLoad(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Records what a load did with the case.</summary>
+    Task RecordOutcome(ObjectId id, StagedCaseOutcome outcome, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts the cases of the case types the run saw, together: all, and by status, invalid reason, and state and nation
+    /// (of the cases that aren't invalid).
     /// </summary>
     Task<StagedRunCounts> CountRun(
         IReadOnlyCollection<string> caseTypes,
@@ -135,13 +149,44 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         return (int)result.DeletedCount;
     }
 
+    public async Task<IReadOnlyList<StagedCase>> ToLoad(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    ) =>
+        await Collection
+            .Find(
+                s_filter.In(x => x.CaseType, caseTypes)
+                    & s_filter.Eq(x => x.LastSeenRunId, runId)
+                    & s_filter.In(x => x.Status, [StagedCaseStatus.Pending, StagedCaseStatus.Failed])
+            )
+            .SortBy(x => x.CaseType)
+            .ThenBy(x => x.SourceSystemId)
+            .ToListAsync(cancellationToken);
+
+    public async Task RecordOutcome(ObjectId id, StagedCaseOutcome outcome, CancellationToken cancellationToken) =>
+        await Collection.UpdateOneAsync(
+            s_filter.Eq(x => x.Id, id),
+            s_update
+                .Set(x => x.Status, outcome.Status)
+                .Set(x => x.CaseId, outcome.CaseId)
+                .Set(x => x.CaseState, outcome.CaseState)
+                .Set(x => x.NoteAdded, outcome.NoteAdded)
+                .Set(x => x.LoadError, outcome.LoadError),
+            cancellationToken: cancellationToken
+        );
+
     public async Task<StagedRunCounts> CountRun(
         IReadOnlyCollection<string> caseTypes,
         string runId,
         CancellationToken cancellationToken
     )
     {
-        var pending = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Pending)));
+        // A loaded case still counts in its state and nation; only an invalid one has neither.
+        var valid = new BsonDocument(
+            Match,
+            new BsonDocument(StatusField, new BsonDocument("$ne", nameof(StagedCaseStatus.Invalid)))
+        );
         var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
         BsonDocument[] stages =
         [
@@ -156,7 +201,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                     },
                     {
                         "state",
-                        new BsonArray { pending, CountBy("$state") }
+                        new BsonArray { valid, CountBy("$state") }
                     },
                     {
                         "invalidReason",
@@ -164,7 +209,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                     },
                     {
                         "nation",
-                        new BsonArray { pending, CountBy($"${RequestElement}.nation") }
+                        new BsonArray { valid, CountBy($"${RequestElement}.nation") }
                     },
                 }
             ),
