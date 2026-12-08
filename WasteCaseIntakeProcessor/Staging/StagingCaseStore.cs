@@ -70,6 +70,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     private const string RequestElement = "request";
     private const string Match = "$match";
     private const string StatusField = "status";
+    private const string StateField = "state";
     private const string CountField = "count";
 
     private static readonly FilterDefinitionBuilder<StagedCase> s_filter = Builders<StagedCase>.Filter;
@@ -200,7 +201,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         new BsonArray { CountBy("$status") }
                     },
                     {
-                        "state",
+                        StateField,
                         new BsonArray { valid, CountBy("$state") }
                     },
                     {
@@ -216,7 +217,13 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         new BsonArray
                         {
                             valid,
-                            CountBy(new BsonDocument { { "state", "$state" }, { StatusField, $"${StatusField}" } }),
+                            CountBy(
+                                new BsonDocument
+                                {
+                                    { StateField, $"${StateField}" },
+                                    { StatusField, $"${StatusField}" },
+                                }
+                            ),
                         }
                     },
                 }
@@ -235,12 +242,12 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         {
             Cases = status.Values.Sum(),
             Status = status,
-            State = Counts(result["state"]),
+            State = Counts(result[StateField]),
             InvalidReason = Counts(result["invalidReason"]),
             Nation = Counts(result["nation"]),
             StatusByState = result["statusByState"]
                 .AsBsonArray.Select(group => group.AsBsonDocument)
-                .GroupBy(group => Key(group["_id"]["state"]), StringComparer.Ordinal)
+                .GroupBy(group => Key(group["_id"][StateField]), StringComparer.Ordinal)
                 .ToDictionary(
                     byState => byState.Key,
                     byState =>
