@@ -157,6 +157,147 @@ public class CaseManagementClientTests
         Assert.Null(handler.CapturedAuthKey);
     }
 
+    [Fact]
+    public async Task CreateCaseAsync_returns_the_case_state_and_timeline()
+    {
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """
+            {"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED","timeline":[
+              {"action":"note-added","details":{"text":"Accepted by a@b.c on 2026-01-02T03:04:05Z"},"stateId":"ACCEPTED"},
+              {"action":"case-created","details":{"source":"csoc-import"},"stateId":"ACCEPTED"}
+            ]}
+            """,
+            new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
+        );
+        var sut = Client(handler);
+
+        using var payload = JsonDocument.Parse("{}");
+        var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
+
+        Assert.Equal("ACCEPTED", result.StateId);
+        Assert.Collection(
+            result.Timeline,
+            note =>
+            {
+                Assert.Equal("note-added", note.Action);
+                Assert.Equal("Accepted by a@b.c on 2026-01-02T03:04:05Z", note.Details["text"]);
+            },
+            created =>
+            {
+                Assert.Equal("case-created", created.Action);
+                Assert.Equal("csoc-import", created.Details["source"]);
+                Assert.Equal("ACCEPTED", created.StateId);
+            }
+        );
+    }
+
+    [Fact]
+    public async Task CreateCaseAsync_without_a_timeline_returns_an_empty_one()
+    {
+        var handler = new StubHandler(
+            HttpStatusCode.Created,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
+        );
+        var sut = Client(handler);
+
+        using var payload = JsonDocument.Parse("{}");
+        var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Timeline);
+    }
+
+    [Fact]
+    public async Task AddNoteAsync_posts_the_note_as_the_actor_in_their_nation()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED"}""");
+        var sut = Client(handler);
+
+        await sut.AddNoteAsync(
+            "01JCASE",
+            "Accepted by a@b.c on 2026-01-02T03:04:05Z",
+            new CaseManagementActor("csoc-import", "CSoC import", "WALES"),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(HttpMethod.Post, handler.CapturedMethod);
+        Assert.Equal("https://case-management/cases/01JCASE/notes", handler.CapturedUri?.ToString());
+        Assert.Equal(ClientId, handler.CapturedClientId);
+        Assert.Equal(AuthKey, handler.CapturedAuthKey);
+        Assert.Equal("csoc-import", handler.CapturedHeader(CaseManagementClient.UserIdHeader));
+        Assert.Equal("WALES", handler.CapturedHeader(CaseManagementClient.UserNationHeader));
+        using var body = JsonDocument.Parse(handler.CapturedBody!);
+        Assert.Equal("Accepted by a@b.c on 2026-01-02T03:04:05Z", body.RootElement.GetProperty("text").GetString());
+        Assert.Equal("CSoC import", body.RootElement.GetProperty("actorName").GetString());
+    }
+
+    [Fact]
+    public async Task AddNoteAsync_escapes_the_case_id_in_the_path()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"id":"a/b","caseType":"CSoC","stateId":"ACCEPTED"}""");
+        var sut = Client(handler);
+
+        await sut.AddNoteAsync(
+            "a/b",
+            "note",
+            new CaseManagementActor("csoc-import", "CSoC import", "ENGLAND"),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal("/cases/a%2Fb/notes", handler.CapturedUri?.AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "case-management-unauthorised")]
+    [InlineData(HttpStatusCode.Forbidden, "case-management-unauthorised")]
+    [InlineData(HttpStatusCode.BadRequest, "case-management-rejected")]
+    public async Task AddNoteAsync_when_refused_throws_with_the_reason(HttpStatusCode status, string reason)
+    {
+        var sut = Client(new StubHandler(status, """{"title":"No"}"""));
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.AddNoteAsync(
+                "01JCASE",
+                "note",
+                new CaseManagementActor("csoc-import", "CSoC import", "ENGLAND"),
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        Assert.Equal(reason, exception.Reason);
+    }
+
+    [Fact]
+    public async Task AddNoteAsync_when_not_configured_throws_without_sending()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, "{}");
+        var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
+        var sut = new CaseManagementClient(
+            client,
+            Options.Create(new CaseManagementOptions { BaseUrl = "set-automatically-when-deployed" }),
+            NullLogger<CaseManagementClient>.Instance
+        );
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.AddNoteAsync(
+                "01JCASE",
+                "note",
+                new CaseManagementActor("csoc-import", "CSoC import", "ENGLAND"),
+                TestContext.Current.CancellationToken
+            )
+        );
+
+        Assert.Equal("case-management-not-configured", exception.Reason);
+        Assert.Null(handler.CapturedMethod);
+    }
+
+    private static CaseManagementClient Client(StubHandler handler) =>
+        new(
+            new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") },
+            Options.Create(OptionsWithAuth()),
+            NullLogger<CaseManagementClient>.Instance
+        );
+
     private static CaseManagementOptions OptionsWithAuth() =>
         new()
         {
@@ -187,6 +328,19 @@ public class CaseManagementClientTests
 
         public string? CapturedAuthKey { get; private set; }
 
+        public HttpMethod? CapturedMethod { get; private set; }
+
+        public Uri? CapturedUri { get; private set; }
+
+        public string? CapturedBody { get; private set; }
+
+        private HttpRequestMessage? _request;
+
+        public string? CapturedHeader(string name) =>
+            _request is not null && _request.Headers.TryGetValues(name, out var values)
+                ? values.FirstOrDefault()
+                : null;
+
         public StubHandler(
             HttpStatusCode status,
             string body,
@@ -198,11 +352,15 @@ public class CaseManagementClientTests
             _headers = headers;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken
         )
         {
+            _request = request;
+            CapturedMethod = request.Method;
+            CapturedUri = request.RequestUri;
+            CapturedBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             CapturedClientId = request.Headers.GetValues(CaseManagementClient.ClientIdHeader).FirstOrDefault();
             CapturedAuthKey = request.Headers.TryGetValues(CaseManagementClient.AuthKeyHeader, out var keys)
                 ? keys.FirstOrDefault()
@@ -224,7 +382,7 @@ public class CaseManagementClientTests
                 }
             }
 
-            return Task.FromResult(response);
+            return response;
         }
     }
 }
