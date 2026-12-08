@@ -78,7 +78,7 @@ public class CaseManagementServiceCollectionExtensionsTests
         using var logs = new ListLoggerProvider();
         var handler = new StubHttpMessageHandler().RespondWith(
             HttpStatusCode.Created,
-            """{ "id": "case-1", "stateId": "SUBMITTED" }"""
+            """{ "id": "case-1", "stateId": "SUBMITTED", "nation": "ENGLAND" }"""
         );
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);

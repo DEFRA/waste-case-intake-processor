@@ -75,7 +75,8 @@ internal sealed class WireMockAdminClient : IDisposable
                 "jsonBody": {
                   "id": "01JCASE",
                   "caseType": "CSoC",
-                  "stateId": "SUBMITTED"
+                  "stateId": "SUBMITTED",
+                  "nation": "ENGLAND"
                 }
               }
             }

@@ -1,0 +1,356 @@
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using WasteCaseIntakeProcessor.Load;
+using WasteCaseIntakeProcessor.Staging;
+using WasteCaseIntakeProcessor.Startup;
+using WasteCaseIntakeProcessor.Test.CsocImport;
+
+namespace WasteCaseIntakeProcessor.Test.Load;
+
+public class LoadBackgroundServiceTests
+{
+    private static readonly ImportDefinition s_import = new(
+        "Test",
+        "TestCaseType",
+        ["TestCaseType", "SecondTestCaseType"],
+        "test-import",
+        new ImportNoteAuthor("test-import", "Test import")
+    );
+
+    private readonly IStagingCaseStore _cases = Substitute.For<IStagingCaseStore>();
+    private readonly IStagingRunStore _runStore = Substitute.For<IStagingRunStore>();
+    private readonly IStagedCaseLoader _loader = Substitute.For<IStagedCaseLoader>();
+    private readonly LoadRuns _runs = new();
+    private readonly LogCapture<LoadBackgroundService> _log = new();
+
+    public LoadBackgroundServiceTests()
+    {
+        _runStore.RenewLease(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(true);
+        _runStore
+            .FinishLoad(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<LoadCounts>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(true);
+    }
+
+    [Fact]
+    public async Task Run_loads_each_case_of_the_extract_run_records_each_outcome_and_finishes_with_the_counts()
+    {
+        var submitted = Staged("a");
+        var accepted = Staged("b");
+        var mismatch = Staged("c");
+        var failed = Staged("d");
+        ToLoadReturns(submitted, accepted, mismatch, failed);
+        LoaderReturns(submitted, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        LoaderReturns(accepted, Outcome(StagedCaseStatus.AlreadyExists, noteAdded: true), noteAddedNow: true);
+        LoaderReturns(mismatch, Outcome(StagedCaseStatus.StateMismatch), noteAddedNow: false);
+        LoaderReturns(failed, Outcome(StagedCaseStatus.Failed, error: "http-500"), noteAddedNow: false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _cases
+            .Received(1)
+            .ToLoad(
+                Arg.Is<IReadOnlyCollection<string>>(types => types.SequenceEqual(s_import.CaseTypes)),
+                "extract-1",
+                Arg.Any<CancellationToken>()
+            );
+        await _cases
+            .Received(1)
+            .RecordOutcome(
+                failed.Id,
+                Outcome(StagedCaseStatus.Failed, error: "http-500"),
+                Arg.Any<CancellationToken>()
+            );
+        await _cases
+            .Received(4)
+            .RecordOutcome(Arg.Any<ObjectId>(), Arg.Any<StagedCaseOutcome>(), Arg.Any<CancellationToken>());
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Succeeded,
+                new LoadCounts
+                {
+                    ExtractRunId = "extract-1",
+                    Sent = 4,
+                    Created = 1,
+                    AlreadyExists = 1,
+                    StateMismatch = 1,
+                    Failed = 1,
+                    NotesAdded = 1,
+                },
+                null,
+                Arg.Any<CancellationToken>()
+            );
+        Assert.Contains(
+            _log.Entries,
+            entry =>
+                entry.Message.Contains("Test load run load-1 started by operator finished", StringComparison.Ordinal)
+        );
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_with_nothing_to_load_succeeds_with_zero_counts()
+    {
+        ToLoadReturns();
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Succeeded,
+                new LoadCounts { ExtractRunId = "extract-1" },
+                null,
+                Arg.Any<CancellationToken>()
+            );
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_checks_the_lease_before_each_case_and_loads_nothing_more_once_it_is_lost()
+    {
+        var first = Staged("a");
+        var second = Staged("b");
+        ToLoadReturns(first, second);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>()).Returns(true, false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _log.Entries.Any(entry => entry.Message.Contains("lease lapsed", StringComparison.Ordinal)),
+            "the run to stop"
+        );
+        Received.InOrder(() =>
+        {
+            _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>());
+            _loader.Load(s_import, first, Arg.Any<CancellationToken>());
+            _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>());
+        });
+        await _loader.DidNotReceive().Load(s_import, second, Arg.Any<CancellationToken>());
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_lease_was_lost_before_the_first_case_loads_nothing()
+    {
+        ToLoadReturns(Staged("a"));
+        _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>()).Returns(false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _log.Entries.Any(entry => entry.Message.Contains("lease lapsed", StringComparison.Ordinal)),
+            "the run to stop"
+        );
+        await _loader.DidNotReceiveWithAnyArgs().Load(default!, default!, TestContext.Current.CancellationToken);
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_staging_fails_records_the_run_failed_with_the_counts_so_far_and_the_error_type()
+    {
+        var first = Staged("a");
+        var second = Staged("b");
+        ToLoadReturns(first, second);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        LoaderReturns(second, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        _cases
+            .RecordOutcome(second.Id, Arg.Any<StagedCaseOutcome>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TimeoutException());
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Failed,
+                new LoadCounts
+                {
+                    ExtractRunId = "extract-1",
+                    Sent = 1,
+                    Created = 1,
+                },
+                new StagingRunError { Type = "TimeoutException" },
+                Arg.Any<CancellationToken>()
+            );
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_service_stops_records_the_run_interrupted_with_the_counts_so_far()
+    {
+        var first = Staged("a");
+        var second = Staged("b");
+        ToLoadReturns(first, second);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        var started = new TaskCompletionSource();
+        _loader
+            .Load(s_import, second, Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                started.SetResult();
+                await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
+                return new StagedCaseLoad(Outcome(StagedCaseStatus.Created), false);
+            });
+        var service = await StartService();
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        await service.StopAsync(TestContext.Current.CancellationToken);
+        service.Dispose();
+
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Interrupted,
+                new LoadCounts
+                {
+                    ExtractRunId = "extract-1",
+                    Sent = 1,
+                    Created = 1,
+                },
+                null,
+                Arg.Any<CancellationToken>()
+            );
+    }
+
+    [Fact]
+    public async Task Run_when_recording_the_end_fails_logs_it()
+    {
+        ToLoadReturns();
+        _runStore
+            .FinishLoad(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<LoadCounts>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .ThrowsAsync(new TimeoutException());
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _log.Entries.Any(entry => entry.Message.Contains("recording it failed", StringComparison.Ordinal)),
+            "the failure to be logged"
+        );
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_run_was_taken_over_before_it_ended_logs_it()
+    {
+        ToLoadReturns();
+        _runStore
+            .FinishLoad(
+                Arg.Any<string>(),
+                Arg.Any<StagingRunStatus>(),
+                Arg.Any<LoadCounts>(),
+                Arg.Any<StagingRunError?>(),
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _log.Entries.Any(entry => entry.Message.Contains("no longer running", StringComparison.Ordinal)),
+            "the take-over to be logged"
+        );
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_staging_store_cant_be_created_records_the_run_failed_and_keeps_the_service_running()
+    {
+        using var service = await StartService(_ => throw new TimeoutException("Mongo unreachable"));
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Failed,
+                new LoadCounts { ExtractRunId = "extract-1" },
+                new StagingRunError { Type = "TimeoutException" },
+                Arg.Any<CancellationToken>()
+            );
+        Assert.False(service.ExecuteTask!.IsCompleted);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    private bool FinishWasCalled() =>
+        _runStore.ReceivedCalls().Any(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.FinishLoad));
+
+    private void ToLoadReturns(params StagedCase[] stagedCases) =>
+        _cases
+            .ToLoad(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(stagedCases);
+
+    private void LoaderReturns(StagedCase stagedCase, StagedCaseOutcome outcome, bool noteAddedNow) =>
+        _loader
+            .Load(s_import, stagedCase, Arg.Any<CancellationToken>())
+            .Returns(new StagedCaseLoad(outcome, noteAddedNow));
+
+    private static StagedCaseOutcome Outcome(StagedCaseStatus status, bool noteAdded = false, string? error = null) =>
+        new(status, status == StagedCaseStatus.Failed ? null : "case-1", "ACCEPTED", noteAdded, error);
+
+    private static StagedCase Staged(string sourceSystemId) =>
+        new()
+        {
+            Id = ObjectId.GenerateNewId(),
+            CaseType = "TestCaseType",
+            SourceSystemId = sourceSystemId,
+            SourceVersion = 1,
+            Status = StagedCaseStatus.Pending,
+            State = "ACCEPTED",
+            Request = new BsonDocument("caseType", "TestCaseType"),
+            LastSeenRunId = "extract-1",
+        };
+
+    private async Task<LoadBackgroundService> StartService(Func<IServiceProvider, IStagingCaseStore>? cases = null)
+    {
+        var startup = new ApplicationStartup();
+        startup.MarkStarted();
+        var provider = new ServiceCollection()
+            .AddSingleton(cases ?? (_ => _cases))
+            .AddSingleton(_runStore)
+            .AddSingleton(_loader)
+            .BuildServiceProvider();
+        var service = new LoadBackgroundService(
+            startup,
+            _runs,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            _log
+        );
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        return service;
+    }
+}

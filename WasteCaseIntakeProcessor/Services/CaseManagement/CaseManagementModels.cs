@@ -3,7 +3,26 @@ using System.Text.Json.Serialization;
 
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
-public sealed record CaseCreationResult(string CaseId, bool IdempotentReplay);
+/// <summary>The case Case Management created or already had, with its state, nation and timeline (newest first).</summary>
+public sealed record CaseCreationResult(
+    string CaseId,
+    bool IdempotentReplay,
+    string StateId,
+    string Nation,
+    IReadOnlyList<CaseTimelineEntry> Timeline
+);
+
+/// <summary>One timeline entry: its action (such as <c>case-created</c>), its details and the state after it.</summary>
+public sealed record CaseTimelineEntry(
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("details")] IReadOnlyDictionary<string, string?> Details,
+    [property: JsonPropertyName("stateId")] string? StateId
+);
+
+/// <summary>Who Case Management records as making a change, and the nation they act in.</summary>
+public sealed record CaseManagementActor(string UserId, string Name, string Nation);
+
+public sealed record CaseNoteRequest(string Text, string ActorName);
 
 public sealed record CaseIntakeRequest(
     string CaseType,
@@ -26,5 +45,7 @@ public sealed record CaseDisplayFieldWire(string Value, string Type);
 public sealed record CaseResponseWire(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("caseType")] string CaseType,
-    [property: JsonPropertyName("stateId")] string StateId
+    [property: JsonPropertyName("stateId")] string StateId,
+    [property: JsonPropertyName("nation")] string Nation,
+    [property: JsonPropertyName("timeline")] IReadOnlyList<CaseTimelineEntry>? Timeline
 );

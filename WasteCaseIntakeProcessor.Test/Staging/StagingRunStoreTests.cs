@@ -450,6 +450,98 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task FinishLoad_stores_the_status_the_load_counts_and_end_time_and_frees_the_lock()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Load, StartedBy, Token);
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        var counts = new LoadCounts
+        {
+            ExtractRunId = "extract-1",
+            Sent = 10,
+            Created = 6,
+            AlreadyExists = 2,
+            StateMismatch = 1,
+            Failed = 1,
+            NotesAdded = 4,
+        };
+
+        var finished = await store.FinishLoad(run!.Id, StagingRunStatus.Succeeded, counts, error: null, Token);
+
+        Assert.True(finished);
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal("load", stored!.Kind);
+        Assert.Equal(StagingRunStatus.Succeeded, stored.Status);
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, stored.FinishedAt);
+        Assert.Equal(counts, stored.Load);
+        Assert.Null(stored.Error);
+        Assert.NotNull(await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token));
+    }
+
+    [Fact]
+    public async Task FinishLoad_when_the_run_is_no_longer_running_changes_nothing()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Load, StartedBy, Token);
+        _clock.Advance(StagingRunStore.LeaseDuration + TimeSpan.FromSeconds(1));
+        await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+
+        var finished = await store.FinishLoad(
+            run!.Id,
+            StagingRunStatus.Succeeded,
+            new LoadCounts { ExtractRunId = "extract-1" },
+            error: null,
+            Token
+        );
+
+        Assert.False(finished);
+        var stored = await store.Get(run.Id, Token);
+        Assert.Equal(StagingRunStatus.Interrupted, stored!.Status);
+        Assert.Null(stored.Load);
+    }
+
+    [Fact]
+    public async Task LatestExtract_returns_the_case_types_most_recently_started_extract_whatever_its_status()
+    {
+        var store = CreateStore();
+        var first = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.Finish(first!.Id, StagingRunStatus.Succeeded, Counts(), error: null, Token);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var second = await store.TryStart(CaseType, StagingRunKind.Extract, StartedBy, Token);
+        await store.Finish(
+            second!.Id,
+            StagingRunStatus.Failed,
+            extract: null,
+            new StagingRunError { Type = "X" },
+            Token
+        );
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var load = await store.TryStart(CaseType, StagingRunKind.Load, StartedBy, Token);
+        await store.FinishLoad(
+            load!.Id,
+            StagingRunStatus.Succeeded,
+            new LoadCounts { ExtractRunId = "x" },
+            null,
+            Token
+        );
+        await store.TryStart("OtherCaseType", StagingRunKind.Extract, StartedBy, Token);
+
+        var latest = await store.LatestExtract(CaseType, Token);
+
+        Assert.Equal(second.Id, latest?.Id);
+        Assert.Equal(StagingRunStatus.Failed, latest?.Status);
+    }
+
+    [Fact]
+    public async Task LatestExtract_when_the_case_type_has_no_extract_returns_null()
+    {
+        var store = CreateStore();
+        await store.TryStart(CaseType, StagingRunKind.Delete, StartedBy, Token);
+
+        Assert.Null(await store.LatestExtract(CaseType, Token));
+    }
+
+    [Fact]
     public async Task FinishDelete_when_failed_stores_the_error_without_counts()
     {
         var store = CreateStore();

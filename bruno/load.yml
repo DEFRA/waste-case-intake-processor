@@ -1,0 +1,17 @@
+info:
+  name: Start load
+  type: http
+  seq: 4
+http:
+  method: POST
+  url: "{{baseUrl}}/admin/import/load"
+  auth: inherit
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.getStatus() === 202) {
+          bru.setVar("runId", res.getBody().runId);
+        }
+settings:
+  encodeUrl: true

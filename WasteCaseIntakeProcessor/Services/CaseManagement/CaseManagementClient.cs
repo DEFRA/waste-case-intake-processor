@@ -17,6 +17,8 @@ public sealed class CaseManagementClient(
     public const string ClientIdHeader = "x-cdp-client-id";
     public const string AuthKeyHeader = "x-cdp-auth-key";
     public const string IdempotentReplayHeader = "X-Idempotent-Replay";
+    public const string UserIdHeader = "x-cdp-user-id";
+    public const string UserNationHeader = "x-cdp-user-nation";
     private const string ServiceName = "Case Management";
 
     /// <summary>How request bodies are written; the import stages its requests with the same options.</summary>
@@ -30,38 +32,12 @@ public sealed class CaseManagementClient(
         CancellationToken cancellationToken
     )
     {
-        var settings = options.Value;
-        if (!settings.HasCreateAccess)
-        {
-            throw new IntakeEventProcessingException("case-management-not-configured", retryable: true);
-        }
-
         using var message = new HttpRequestMessage(HttpMethod.Post, "cases")
         {
             Content = JsonContent.Create(request, options: JsonOptions),
         };
 
-        message.Headers.TryAddWithoutValidation(ClientIdHeader, settings.ClientId);
-        if (settings.HasAuthKey)
-        {
-            message.Headers.TryAddWithoutValidation(AuthKeyHeader, settings.AuthKey);
-        }
-
-        using var response = await client.SendAsync(message, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            await FailedResponseLog.Write(logger, ServiceName, message, response, cancellationToken);
-
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            throw new IntakeEventProcessingException("case-management-unauthorised", retryable: true);
-        }
-
-        if (response.StatusCode == HttpStatusCode.BadRequest)
-        {
-            throw new IntakeEventProcessingException("case-management-rejected");
-        }
-
-        response.EnsureSuccessStatusCode();
+        using var response = await SendAsync(message, cancellationToken);
 
         var body =
             await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
@@ -71,6 +47,64 @@ public sealed class CaseManagementClient(
             response.Headers.TryGetValues(IdempotentReplayHeader, out var values)
             && values.Any(static value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
 
-        return new CaseCreationResult(body.Id, replay);
+        return new CaseCreationResult(body.Id, replay, body.StateId, body.Nation, body.Timeline ?? []);
+    }
+
+    public async Task AddNoteAsync(
+        string caseId,
+        string text,
+        CaseManagementActor actor,
+        CancellationToken cancellationToken
+    )
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, $"cases/{Uri.EscapeDataString(caseId)}/notes")
+        {
+            Content = JsonContent.Create(new CaseNoteRequest(text, actor.Name), options: JsonOptions),
+        };
+        message.Headers.TryAddWithoutValidation(UserIdHeader, actor.UserId);
+        message.Headers.TryAddWithoutValidation(UserNationHeader, actor.Nation);
+
+        using var response = await SendAsync(message, cancellationToken);
+    }
+
+    // Sends with the client id and key, and turns a refusal into the reason the caller records.
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        if (!settings.HasCreateAccess)
+        {
+            throw new IntakeEventProcessingException("case-management-not-configured", retryable: true);
+        }
+
+        message.Headers.TryAddWithoutValidation(ClientIdHeader, settings.ClientId);
+        if (settings.HasAuthKey)
+        {
+            message.Headers.TryAddWithoutValidation(AuthKeyHeader, settings.AuthKey);
+        }
+
+        var response = await client.SendAsync(message, cancellationToken);
+        try
+        {
+            if (!response.IsSuccessStatusCode)
+                await FailedResponseLog.Write(logger, ServiceName, message, response, cancellationToken);
+
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                throw new IntakeEventProcessingException("case-management-unauthorised", retryable: true);
+            }
+
+            if (response.StatusCode == HttpStatusCode.BadRequest)
+            {
+                throw new IntakeEventProcessingException("case-management-rejected");
+            }
+
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 }

@@ -4,7 +4,7 @@ using MongoDB.Bson.Serialization.Attributes;
 namespace WasteCaseIntakeProcessor.Staging;
 
 /// <summary>
-/// One run over a case type's staging data (an extract, or a delete), as stored in
+/// One run over a case type's staging data (an extract, a load or a delete), as stored in
 /// <see cref="StagingRunStore.CollectionName"/>. Holds no personal data. While it is <see cref="StagingRunStatus.Running"/>
 /// it is also the case type's lock: only one run per case type can be running, on any instance.
 /// </summary>
@@ -43,6 +43,9 @@ public sealed record StagingRun
     /// <summary>A delete run's counts, once it has succeeded.</summary>
     public DeleteCounts? Delete { get; init; }
 
+    /// <summary>A load run's counts, once it has ended.</summary>
+    public LoadCounts? Load { get; init; }
+
     /// <summary>A complete extract's first check, once it has run.</summary>
     public StagingCheck? Check { get; init; }
 
@@ -74,6 +77,8 @@ public static class StagingRunKind
     public const string Extract = "extract";
 
     public const string Delete = "delete";
+
+    public const string Load = "load";
 }
 
 /// <summary>The steps of an extract run, as a failure records them.</summary>
@@ -82,6 +87,27 @@ public static class StagingRunStep
     public const string Extract = "extract";
 
     public const string Check = "check";
+}
+
+/// <summary>What a load run sent to Case Management and what came of it. All but the extract run count cases.</summary>
+public sealed record LoadCounts
+{
+    /// <summary>The extract run whose cases the load sent.</summary>
+    public required string ExtractRunId { get; init; }
+
+    /// <summary>The pending and failed cases sent.</summary>
+    public int Sent { get; init; }
+
+    public int Created { get; init; }
+
+    public int AlreadyExists { get; init; }
+
+    public int StateMismatch { get; init; }
+
+    public int Failed { get; init; }
+
+    /// <summary>Decision notes added by this run.</summary>
+    public int NotesAdded { get; init; }
 }
 
 /// <summary>What a delete run removed from the staging data.</summary>

@@ -29,6 +29,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     private const string Extract = "/admin/import/extract";
     private const string Runs = "/admin/import/runs/";
     private const string Staging = "/admin/import/staging";
+    private const string Load = "/admin/import/load";
 
     private readonly string _databaseName = MongoIntegrationFixture.NewDatabaseName();
 
@@ -321,6 +322,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
                 "finishedAt",
                 "extract",
                 "delete",
+                "load",
                 "check",
                 "error",
             ],
@@ -569,18 +571,211 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
-    public void AddCsocImport_on_its_own_can_build_the_background_service()
+    public void AddCsocImport_on_its_own_can_build_the_background_services()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(Substitute.For<IWasteObligationsClient>());
+        services.AddSingleton(Substitute.For<ICaseManagementClient>());
         services.AddSingleton(Substitute.For<IMongoDbClientFactory>());
         services.AddStaging();
         services.AddCsocImport();
 
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
-        Assert.Single(provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>());
+        Assert.Equal(2, provider.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Count());
+    }
+
+    [Fact]
+    public async Task Load_sends_the_extracts_cases_to_case_management_adds_the_note_and_records_each_outcome()
+    {
+        var wasteObligations = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
+            .RespondToFilteredSearches(uri =>
+                Totals(uri, ("status=Submitted", 1), ("status=Accepted", 1), ("registrationType=DirectProducer", 2))
+            );
+        var caseManagement = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.Created, CaseCreated("case-a", "SUBMITTED"))
+            .RespondWith(HttpStatusCode.Created, CaseCreated("case-b", "ACCEPTED"))
+            .RespondWith(HttpStatusCode.OK, CaseCreated("case-b", "ACCEPTED"));
+        await using var factory = CreateFactory(
+            services =>
+            {
+                UseWasteObligations(services, wasteObligations);
+                UseCaseManagement(services, caseManagement);
+            },
+            caseManagementBaseUrl: "https://case-management.test/"
+        );
+        var extractRunId = await StartExtract(factory);
+        Assert.True(
+            (await WaitForRunToEnd(factory, extractRunId)).GetProperty("check").GetProperty("allMatch").GetBoolean()
+        );
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var started = await response.Content.ReadFromJsonAsync<RunStarted>(TestContext.Current.CancellationToken);
+        Assert.Equal($"runs/{started!.RunId}", response.Headers.Location?.OriginalString);
+        var run = await WaitForRunToEnd(factory, started.RunId);
+        Assert.Equal("Succeeded", run.GetProperty("status").GetString());
+        Assert.Equal("load", run.GetProperty("kind").GetString());
+        var load = run.GetProperty("load");
+        Assert.Equal(extractRunId, load.GetProperty("extractRunId").GetString());
+        Assert.Equal(2, load.GetProperty("sent").GetInt32());
+        Assert.Equal(2, load.GetProperty("created").GetInt32());
+        Assert.Equal(1, load.GetProperty("notesAdded").GetInt32());
+
+        Assert.Equal(
+            [(HttpMethod.Post, "/cases"), (HttpMethod.Post, "/cases"), (HttpMethod.Post, "/cases/case-b/notes")],
+            caseManagement.Requests.Select(request => (request.Method, request.RequestUri!.AbsolutePath))
+        );
+        var note = caseManagement.Requests[2];
+        Assert.Equal("csoc-import", note.Headers.GetValues(CaseManagementClient.UserIdHeader).Single());
+        Assert.Equal("ENGLAND", note.Headers.GetValues(CaseManagementClient.UserNationHeader).Single());
+        var staged = (await StagedCases()).ToDictionary(stagedCase => stagedCase["sourceSystemId"].AsString);
+        Assert.Equal(
+            ("Created", "case-a", "SUBMITTED", false),
+            (
+                staged["aaa"]["status"].AsString,
+                staged["aaa"]["caseId"].AsString,
+                staged["aaa"]["caseState"].AsString,
+                staged["aaa"]["noteAdded"].AsBoolean
+            )
+        );
+        Assert.Equal(
+            ("Created", "case-b", "ACCEPTED", true),
+            (
+                staged["bbb"]["status"].AsString,
+                staged["bbb"]["caseId"].AsString,
+                staged["bbb"]["caseState"].AsString,
+                staged["bbb"]["noteAdded"].AsBoolean
+            )
+        );
+
+        // A later extract still matches with the cases loaded, and a second load has nothing left to send.
+        var secondExtract = await WaitForRunToEnd(factory, await StartExtract(factory));
+        Assert.True(secondExtract.GetProperty("check").GetProperty("allMatch").GetBoolean());
+        var second = await Send(factory, HttpMethod.Post, Load, s_runner);
+        var secondRun = await WaitForRunToEnd(
+            factory,
+            (await second.Content.ReadFromJsonAsync<RunStarted>(TestContext.Current.CancellationToken))!.RunId
+        );
+        Assert.Equal(0, secondRun.GetProperty("load").GetProperty("sent").GetInt32());
+        Assert.Equal(3, caseManagement.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Load_when_no_extract_has_run_returns_conflict_with_the_reason_and_starts_nothing()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, "No extract has run. Run the extract first.");
+        Assert.Equal(0, await RunRecordCount());
+    }
+
+    [Theory]
+    [InlineData(StagingRunStatus.Failed, "ended Failed. Load needs a succeeded extract")]
+    [InlineData(StagingRunStatus.Incomplete, "ended Incomplete. Load needs a succeeded extract")]
+    [InlineData(StagingRunStatus.Interrupted, "ended Interrupted. Load needs a succeeded extract")]
+    public async Task Load_when_the_latest_extract_did_not_succeed_returns_conflict_with_the_reason(
+        StagingRunStatus status,
+        string reason
+    )
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+        await SeedExtract(status, allMatch: true);
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, reason);
+        Assert.Equal(1, await RunRecordCount());
+    }
+
+    [Fact]
+    public async Task Load_when_the_latest_extract_check_found_differences_returns_conflict_with_the_reason()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+        await SeedExtract(StagingRunStatus.Succeeded, allMatch: false);
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, "check found differences. Load needs allMatch: true");
+    }
+
+    [Fact]
+    public async Task Load_when_the_latest_extract_has_no_check_returns_conflict_with_the_reason()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+        await SeedExtract(StagingRunStatus.Succeeded, allMatch: null);
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, "check found differences. Load needs allMatch: true");
+    }
+
+    [Fact]
+    public async Task Load_when_an_extract_is_running_returns_conflict_with_the_reason()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+        var running = await new StagingRunStore(
+            MongoFactory(),
+            TimeProvider.System,
+            NullLoggerFactory.Instance
+        ).TryStart("CSoC", StagingRunKind.Extract, "other", TestContext.Current.CancellationToken);
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, $"Extract run {running!.Id} is still running.");
+    }
+
+    [Fact]
+    public async Task Load_when_another_run_is_running_returns_conflict()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+        var store = await SeedExtract(StagingRunStatus.Succeeded, allMatch: true);
+        await store.TryStart("CSoC", StagingRunKind.Delete, "other", TestContext.Current.CancellationToken);
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.Conflict, "A run is already in progress.");
+    }
+
+    [Fact]
+    public async Task Load_when_case_management_is_not_configured_returns_service_unavailable()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "set-automatically-when-deployed");
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        await AssertProblem(response, HttpStatusCode.ServiceUnavailable, "Case Management is not configured.");
+    }
+
+    [Fact]
+    public async Task Load_when_mongo_is_unreachable_returns_service_unavailable()
+    {
+        await using var factory = CreateFactory(
+            caseManagementBaseUrl: "https://case-management.test/",
+            mongoUri: "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100"
+        );
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Load_when_read_client_is_forbidden()
+    {
+        await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
+
+        var response = await Send(factory, HttpMethod.Post, Load, s_reader);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Fact]
@@ -622,7 +817,8 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     private WebApplicationFactory<Program> CreateFactory(
         Action<IServiceCollection>? configureServices = null,
         bool configureWasteObligations = true,
-        string? mongoUri = null
+        string? mongoUri = null,
+        string? caseManagementBaseUrl = null
     )
     {
         var settings = new Dictionary<string, string?>
@@ -640,6 +836,11 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             settings["WasteObligations:BaseAddress"] = "https://waste-obligations.test/";
             settings["WasteObligations:ClientId"] = "waste-case-intake-processor";
             settings["WasteObligations:ClientSecret"] = AdminTestHost.NewSecret();
+        }
+        if (caseManagementBaseUrl is not null)
+        {
+            settings["CaseManagement:BaseUrl"] = caseManagementBaseUrl;
+            settings["CaseManagement:AuthKey"] = AdminTestHost.NewSecret();
         }
 
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -686,6 +887,57 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
               ]
             }
             """;
+
+    private static void UseCaseManagement(IServiceCollection services, StubHttpMessageHandler handler) =>
+        services
+            .AddHttpClient<ICaseManagementClient, CaseManagementClient>()
+            .ConfigurePrimaryHttpMessageHandler(() => handler);
+
+    // Case Management's answer for a case the import created in the state.
+    private static string CaseCreated(string id, string state) =>
+        $$"""
+            {
+              "id": "{{id}}", "caseType": "CSoC", "stateId": "{{state}}", "nation": "ENGLAND",
+              "timeline": [{ "action": "case-created", "details": { "source": "csoc-import" }, "stateId": "{{state}}" }]
+            }
+            """;
+
+    // A finished extract run, with a check that matches or not (none when null).
+    private async Task<StagingRunStore> SeedExtract(StagingRunStatus status, bool? allMatch)
+    {
+        var store = new StagingRunStore(MongoFactory(), TimeProvider.System, NullLoggerFactory.Instance);
+        var run = await store.TryStart("CSoC", StagingRunKind.Extract, "runner", TestContext.Current.CancellationToken);
+        if (allMatch is { } match)
+            await store.SaveCheck(
+                run!.Id,
+                new StagingCheck
+                {
+                    AllMatch = match,
+                    Rows = [],
+                    Staged = new StagedRunCounts
+                    {
+                        Cases = 0,
+                        Status = new Dictionary<string, int>(),
+                        State = new Dictionary<string, int>(),
+                        InvalidReason = new Dictionary<string, int>(),
+                        Nation = new Dictionary<string, int>(),
+                    },
+                    InvalidIds = new Dictionary<string, StagedIdList>(),
+                },
+                TestContext.Current.CancellationToken
+            );
+        await store.Finish(run!.Id, status, new ExtractCounts(), error: null, TestContext.Current.CancellationToken);
+        return store;
+    }
+
+    private static async Task AssertProblem(HttpResponseMessage response, HttpStatusCode status, string detail)
+    {
+        Assert.Equal(status, response.StatusCode);
+        using var body = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
+        );
+        Assert.Contains(detail, body.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+    }
 
     private static void UseWasteObligations(IServiceCollection services, StubHttpMessageHandler handler) =>
         services

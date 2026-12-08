@@ -63,14 +63,18 @@ public sealed record StagedRunCounts
 
     public required IReadOnlyDictionary<string, int> Status { get; init; }
 
-    /// <summary>Pending cases by the Case Management state they start in.</summary>
+    /// <summary>Cases that aren't invalid, by the Case Management state they start in.</summary>
     public required IReadOnlyDictionary<string, int> State { get; init; }
 
     /// <summary>Invalid cases by reason.</summary>
     public required IReadOnlyDictionary<string, int> InvalidReason { get; init; }
 
-    /// <summary>Pending cases by the nation in their Case Management request.</summary>
+    /// <summary>Cases that aren't invalid, by the nation in their Case Management request.</summary>
     public required IReadOnlyDictionary<string, int> Nation { get; init; }
+
+    /// <summary>Cases that aren't invalid, by the state they start in and then by status (pending or a load's outcome).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> StatusByState { get; init; } =
+        new Dictionary<string, IReadOnlyDictionary<string, int>>(StringComparer.Ordinal);
 }
 
 /// <summary>Source ids, at most a set number of them, with the exact count.</summary>

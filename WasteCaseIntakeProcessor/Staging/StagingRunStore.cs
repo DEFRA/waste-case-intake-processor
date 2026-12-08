@@ -45,8 +45,23 @@ public interface IStagingRunStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>
+    /// Records how a running load run ended, with its counts so far. False, and nothing changes, if the run is no longer
+    /// running.
+    /// </summary>
+    Task<bool> FinishLoad(
+        string runId,
+        StagingRunStatus status,
+        LoadCounts load,
+        StagingRunError? error,
+        CancellationToken cancellationToken
+    );
+
     /// <summary>The run, or null if there is none with that id.</summary>
     Task<StagingRun?> Get(string runId, CancellationToken cancellationToken);
+
+    /// <summary>The case type's most recently started extract run, whatever its status, or null if it has none.</summary>
+    Task<StagingRun?> LatestExtract(string caseType, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -150,8 +165,22 @@ public sealed class StagingRunStore(
         CancellationToken cancellationToken
     ) => await UpdateRunning(runId, Ended(status, error).Set(x => x.Delete, delete), cancellationToken);
 
+    public async Task<bool> FinishLoad(
+        string runId,
+        StagingRunStatus status,
+        LoadCounts load,
+        StagingRunError? error,
+        CancellationToken cancellationToken
+    ) => await UpdateRunning(runId, Ended(status, error).Set(x => x.Load, load), cancellationToken);
+
     public async Task<StagingRun?> Get(string runId, CancellationToken cancellationToken) =>
         await Collection.Find(s_filter.Eq(x => x.Id, runId)).FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<StagingRun?> LatestExtract(string caseType, CancellationToken cancellationToken) =>
+        await Collection
+            .Find(s_filter.Eq(x => x.CaseType, caseType) & s_filter.Eq(x => x.Kind, StagingRunKind.Extract))
+            .SortByDescending(x => x.StartedAt)
+            .FirstOrDefaultAsync(cancellationToken);
 
     protected override List<CreateIndexModel<StagingRun>> DefineIndexes(
         IndexKeysDefinitionBuilder<StagingRun> builder

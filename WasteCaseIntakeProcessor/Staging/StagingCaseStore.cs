@@ -25,7 +25,21 @@ public interface IStagingCaseStore
     Task<int> DeleteCaseTypes(IReadOnlyCollection<string> caseTypes, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Counts the cases of the case types the run saw, together: all, and by status, state, invalid reason and nation.
+    /// The cases of the case types a load sends: those the run saw that are pending or failed a load, in case type and
+    /// source id order.
+    /// </summary>
+    Task<IReadOnlyList<StagedCase>> ToLoad(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Records what a load did with the case.</summary>
+    Task RecordOutcome(ObjectId id, StagedCaseOutcome outcome, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts the cases of the case types the run saw, together: all, and by status, invalid reason, and state and nation
+    /// (of the cases that aren't invalid).
     /// </summary>
     Task<StagedRunCounts> CountRun(
         IReadOnlyCollection<string> caseTypes,
@@ -56,6 +70,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     private const string RequestElement = "request";
     private const string Match = "$match";
     private const string StatusField = "status";
+    private const string StateField = "state";
     private const string CountField = "count";
 
     private static readonly FilterDefinitionBuilder<StagedCase> s_filter = Builders<StagedCase>.Filter;
@@ -135,13 +150,44 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         return (int)result.DeletedCount;
     }
 
+    public async Task<IReadOnlyList<StagedCase>> ToLoad(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        CancellationToken cancellationToken
+    ) =>
+        await Collection
+            .Find(
+                s_filter.In(x => x.CaseType, caseTypes)
+                    & s_filter.Eq(x => x.LastSeenRunId, runId)
+                    & s_filter.In(x => x.Status, [StagedCaseStatus.Pending, StagedCaseStatus.Failed])
+            )
+            .SortBy(x => x.CaseType)
+            .ThenBy(x => x.SourceSystemId)
+            .ToListAsync(cancellationToken);
+
+    public async Task RecordOutcome(ObjectId id, StagedCaseOutcome outcome, CancellationToken cancellationToken) =>
+        await Collection.UpdateOneAsync(
+            s_filter.Eq(x => x.Id, id),
+            s_update
+                .Set(x => x.Status, outcome.Status)
+                .Set(x => x.CaseId, outcome.CaseId)
+                .Set(x => x.CaseState, outcome.CaseState)
+                .Set(x => x.NoteAdded, outcome.NoteAdded)
+                .Set(x => x.LoadError, outcome.LoadError),
+            cancellationToken: cancellationToken
+        );
+
     public async Task<StagedRunCounts> CountRun(
         IReadOnlyCollection<string> caseTypes,
         string runId,
         CancellationToken cancellationToken
     )
     {
-        var pending = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Pending)));
+        // A loaded case still counts in its state and nation; only an invalid one has neither.
+        var valid = new BsonDocument(
+            Match,
+            new BsonDocument(StatusField, new BsonDocument("$ne", nameof(StagedCaseStatus.Invalid)))
+        );
         var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
         BsonDocument[] stages =
         [
@@ -155,8 +201,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         new BsonArray { CountBy("$status") }
                     },
                     {
-                        "state",
-                        new BsonArray { pending, CountBy("$state") }
+                        StateField,
+                        new BsonArray { valid, CountBy("$state") }
                     },
                     {
                         "invalidReason",
@@ -164,7 +210,21 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                     },
                     {
                         "nation",
-                        new BsonArray { pending, CountBy($"${RequestElement}.nation") }
+                        new BsonArray { valid, CountBy($"${RequestElement}.nation") }
+                    },
+                    {
+                        "statusByState",
+                        new BsonArray
+                        {
+                            valid,
+                            CountBy(
+                                new BsonDocument
+                                {
+                                    { StateField, $"${StateField}" },
+                                    { StatusField, $"${StatusField}" },
+                                }
+                            ),
+                        }
                     },
                 }
             ),
@@ -182,9 +242,23 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         {
             Cases = status.Values.Sum(),
             Status = status,
-            State = Counts(result["state"]),
+            State = Counts(result[StateField]),
             InvalidReason = Counts(result["invalidReason"]),
             Nation = Counts(result["nation"]),
+            StatusByState = result["statusByState"]
+                .AsBsonArray.Select(group => group.AsBsonDocument)
+                .GroupBy(group => Key(group["_id"][StateField]), StringComparer.Ordinal)
+                .ToDictionary(
+                    byState => byState.Key,
+                    byState =>
+                        (IReadOnlyDictionary<string, int>)
+                            byState.ToDictionary(
+                                group => Key(group["_id"][StatusField]),
+                                group => group[CountField].AsInt32,
+                                StringComparer.Ordinal
+                            ),
+                    StringComparer.Ordinal
+                ),
         };
     }
 
@@ -241,8 +315,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
 
     private static BsonDocument AnyOf(IReadOnlyCollection<string> values) => new("$in", new BsonArray(values));
 
-    private static BsonDocument CountBy(string field) =>
-        new("$group", new BsonDocument { { "_id", field }, { CountField, new BsonDocument("$sum", 1) } });
+    private static BsonDocument CountBy(BsonValue key) =>
+        new("$group", new BsonDocument { { "_id", key }, { CountField, new BsonDocument("$sum", 1) } });
 
     private static Dictionary<string, int> Counts(BsonValue groups) =>
         groups
