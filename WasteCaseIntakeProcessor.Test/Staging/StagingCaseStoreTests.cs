@@ -378,6 +378,9 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
         Assert.Equal(Counts(("Pending", 1), ("Created", 1)), counts.Status);
         Assert.Equal(Counts(("ACCEPTED", 2)), counts.State);
         Assert.Equal(Counts(("ENGLAND", 1), ("WALES", 1)), counts.Nation);
+        var accepted = Assert.Single(counts.StatusByState);
+        Assert.Equal("ACCEPTED", accepted.Key);
+        Assert.Equal(Counts(("Pending", 1), ("Created", 1)), accepted.Value);
     }
 
     [Fact]

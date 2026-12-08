@@ -118,7 +118,7 @@ public class CsocIntakeProcessorTests
 
         _caseManagement
             .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new CaseCreationResult("01JCASE", false, "SUBMITTED", []));
+            .Returns(new CaseCreationResult("01JCASE", false, "SUBMITTED", "ENGLAND", []));
 
         await CreateProcessor().ProcessAsync(CreateEvent(organisationId), TestContext.Current.CancellationToken);
 
@@ -137,7 +137,7 @@ public class CsocIntakeProcessorTests
             .Returns(SubmittedDeclaration(organisationId));
         _caseManagement
             .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new CaseCreationResult("01JCASE", true, "SUBMITTED", []));
+            .Returns(new CaseCreationResult("01JCASE", true, "SUBMITTED", "ENGLAND", []));
 
         using var provider = new ListLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(builder =>

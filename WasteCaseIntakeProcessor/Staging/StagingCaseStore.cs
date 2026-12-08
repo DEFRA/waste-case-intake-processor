@@ -211,6 +211,14 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         "nation",
                         new BsonArray { valid, CountBy($"${RequestElement}.nation") }
                     },
+                    {
+                        "statusByState",
+                        new BsonArray
+                        {
+                            valid,
+                            CountBy(new BsonDocument { { "state", "$state" }, { StatusField, $"${StatusField}" } }),
+                        }
+                    },
                 }
             ),
         ];
@@ -230,6 +238,20 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
             State = Counts(result["state"]),
             InvalidReason = Counts(result["invalidReason"]),
             Nation = Counts(result["nation"]),
+            StatusByState = result["statusByState"]
+                .AsBsonArray.Select(group => group.AsBsonDocument)
+                .GroupBy(group => Key(group["_id"]["state"]), StringComparer.Ordinal)
+                .ToDictionary(
+                    byState => byState.Key,
+                    byState =>
+                        (IReadOnlyDictionary<string, int>)
+                            byState.ToDictionary(
+                                group => Key(group["_id"][StatusField]),
+                                group => group[CountField].AsInt32,
+                                StringComparer.Ordinal
+                            ),
+                    StringComparer.Ordinal
+                ),
         };
     }
 
@@ -286,8 +308,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
 
     private static BsonDocument AnyOf(IReadOnlyCollection<string> values) => new("$in", new BsonArray(values));
 
-    private static BsonDocument CountBy(string field) =>
-        new("$group", new BsonDocument { { "_id", field }, { CountField, new BsonDocument("$sum", 1) } });
+    private static BsonDocument CountBy(BsonValue key) =>
+        new("$group", new BsonDocument { { "_id", key }, { CountField, new BsonDocument("$sum", 1) } });
 
     private static Dictionary<string, int> Counts(BsonValue groups) =>
         groups

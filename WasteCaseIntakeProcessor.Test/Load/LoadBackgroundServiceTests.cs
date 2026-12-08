@@ -121,12 +121,36 @@ public class LoadBackgroundServiceTests
     }
 
     [Fact]
-    public async Task Run_when_the_lease_is_lost_stops_after_the_case_and_records_nothing()
+    public async Task Run_checks_the_lease_before_each_case_and_loads_nothing_more_once_it_is_lost()
     {
         var first = Staged("a");
         var second = Staged("b");
         ToLoadReturns(first, second);
         LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>()).Returns(true, false);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _log.Entries.Any(entry => entry.Message.Contains("lease lapsed", StringComparison.Ordinal)),
+            "the run to stop"
+        );
+        Received.InOrder(() =>
+        {
+            _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>());
+            _loader.Load(s_import, first, Arg.Any<CancellationToken>());
+            _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>());
+        });
+        await _loader.DidNotReceive().Load(s_import, second, Arg.Any<CancellationToken>());
+        Assert.False(FinishWasCalled());
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_the_lease_was_lost_before_the_first_case_loads_nothing()
+    {
+        ToLoadReturns(Staged("a"));
         _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>()).Returns(false);
         using var service = await StartService();
 
@@ -136,7 +160,7 @@ public class LoadBackgroundServiceTests
             () => _log.Entries.Any(entry => entry.Message.Contains("lease lapsed", StringComparison.Ordinal)),
             "the run to stop"
         );
-        await _loader.DidNotReceive().Load(s_import, second, Arg.Any<CancellationToken>());
+        await _loader.DidNotReceiveWithAnyArgs().Load(default!, default!, TestContext.Current.CancellationToken);
         Assert.False(FinishWasCalled());
         await service.StopAsync(TestContext.Current.CancellationToken);
     }

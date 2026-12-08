@@ -22,7 +22,7 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(
             HttpStatusCode.OK,
-            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}""",
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED","nation":"ENGLAND"}""",
             new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
@@ -48,7 +48,7 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(
             HttpStatusCode.Created,
-            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED","nation":"ENGLAND"}"""
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(
@@ -115,7 +115,7 @@ public class CaseManagementClientTests
     public async Task CreateCaseAsync_when_base_url_not_configured_throws_retryable()
     {
         var client = new HttpClient(
-            new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S"}""")
+            new StubHandler(HttpStatusCode.Created, """{"id":"x","caseType":"CSoC","stateId":"S","nation":"ENGLAND"}""")
         )
         {
             BaseAddress = new Uri("http://case-management/"),
@@ -142,7 +142,7 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(
             HttpStatusCode.Created,
-            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED","nation":"ENGLAND"}"""
         );
         var client = new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") };
         var sut = new CaseManagementClient(
@@ -163,7 +163,7 @@ public class CaseManagementClientTests
         var handler = new StubHandler(
             HttpStatusCode.OK,
             """
-            {"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED","timeline":[
+            {"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED","nation":"WALES","timeline":[
               {"action":"note-added","details":{"text":"Accepted by a@b.c on 2026-01-02T03:04:05Z"},"stateId":"ACCEPTED"},
               {"action":"case-created","details":{"source":"csoc-import"},"stateId":"ACCEPTED"}
             ]}
@@ -176,6 +176,7 @@ public class CaseManagementClientTests
         var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
 
         Assert.Equal("ACCEPTED", result.StateId);
+        Assert.Equal("WALES", result.Nation);
         Assert.Collection(
             result.Timeline,
             note =>
@@ -197,7 +198,7 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(
             HttpStatusCode.Created,
-            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED"}"""
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"SUBMITTED","nation":"ENGLAND"}"""
         );
         var sut = Client(handler);
 
@@ -210,7 +211,10 @@ public class CaseManagementClientTests
     [Fact]
     public async Task AddNoteAsync_posts_the_note_as_the_actor_in_their_nation()
     {
-        var handler = new StubHandler(HttpStatusCode.OK, """{"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED"}""");
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED","nation":"ENGLAND"}"""
+        );
         var sut = Client(handler);
 
         await sut.AddNoteAsync(
@@ -234,7 +238,10 @@ public class CaseManagementClientTests
     [Fact]
     public async Task AddNoteAsync_escapes_the_case_id_in_the_path()
     {
-        var handler = new StubHandler(HttpStatusCode.OK, """{"id":"a/b","caseType":"CSoC","stateId":"ACCEPTED"}""");
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """{"id":"a/b","caseType":"CSoC","stateId":"ACCEPTED","nation":"ENGLAND"}"""
+        );
         var sut = Client(handler);
 
         await sut.AddNoteAsync(

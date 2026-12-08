@@ -66,7 +66,7 @@ public class StagedCaseLoaderTests
     [Fact]
     public async Task Load_when_created_by_the_import_adds_the_note_as_the_import_in_the_case_nation()
     {
-        CreateReturns(Result("ACCEPTED", replay: false, Created("ACCEPTED")));
+        CreateReturns(Result("ACCEPTED", replay: false, Created("ACCEPTED")) with { Nation = "WALES" });
 
         var load = await Loader().Load(s_import, Staged("ACCEPTED", Note, nation: "WALES"), Token);
 
@@ -83,6 +83,23 @@ public class StagedCaseLoaderTests
             load.Outcome
         );
         Assert.True(load.NoteAddedNow);
+    }
+
+    [Fact]
+    public async Task Load_adds_the_note_in_the_nation_case_management_has_for_the_case()
+    {
+        CreateReturns(Result("ACCEPTED", replay: true, Created("ACCEPTED")) with { Nation = "SCOTLAND" });
+
+        await Loader().Load(s_import, Staged("ACCEPTED", Note, nation: "ENGLAND"), Token);
+
+        await _client
+            .Received(1)
+            .AddNoteAsync(
+                "case-1",
+                Note,
+                new CaseManagementActor("test-import", "Test import", "SCOTLAND"),
+                Arg.Any<CancellationToken>()
+            );
     }
 
     [Fact]
@@ -213,11 +230,13 @@ public class StagedCaseLoaderTests
     [Theory]
     [MemberData(nameof(CreateFailures))]
     public async Task Load_when_create_fails_records_failed_with_the_reason_and_keeps_what_an_earlier_load_found(
-        Exception failure,
+        string failure,
         string reason
     )
     {
-        _client.CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>()).ThrowsAsync(failure);
+        _client
+            .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(Failure(failure));
 
         var load = await Loader()
             .Load(
@@ -237,12 +256,20 @@ public class StagedCaseLoaderTests
         );
     }
 
-    public static TheoryData<Exception, string> CreateFailures() =>
+    public static TheoryData<string, string> CreateFailures() =>
         new()
         {
-            { new IntakeEventProcessingException("case-management-rejected"), "case-management-rejected" },
-            { new HttpRequestException("Server error", null, HttpStatusCode.InternalServerError), "http-500" },
-            { new TaskCanceledException("Timed out"), "TaskCanceledException" },
+            { "rejected", "case-management-rejected" },
+            { "server-error", "http-500" },
+            { "timeout", "TaskCanceledException" },
+        };
+
+    private static Exception Failure(string failure) =>
+        failure switch
+        {
+            "rejected" => new IntakeEventProcessingException("case-management-rejected"),
+            "server-error" => new HttpRequestException("Server error", null, HttpStatusCode.InternalServerError),
+            _ => new TaskCanceledException("Timed out"),
         };
 
     [Fact]
@@ -305,7 +332,7 @@ public class StagedCaseLoaderTests
         _client.CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>()).Returns(result);
 
     private static CaseCreationResult Result(string state, bool replay, params CaseTimelineEntry[] timeline) =>
-        new("case-1", replay, state, timeline);
+        new("case-1", replay, state, "ENGLAND", timeline);
 
     private static CaseTimelineEntry Created(string state, string source = "test-import") =>
         new("case-created", Details(("source", source)), state);

@@ -47,7 +47,7 @@ public sealed class CaseManagementClient(
             response.Headers.TryGetValues(IdempotentReplayHeader, out var values)
             && values.Any(static value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
 
-        return new CaseCreationResult(body.Id, replay, body.StateId, body.Timeline ?? []);
+        return new CaseCreationResult(body.Id, replay, body.StateId, body.Nation, body.Timeline ?? []);
     }
 
     public async Task AddNoteAsync(

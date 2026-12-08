@@ -149,8 +149,9 @@ records hold no personal data.
 ### Metrics
 
 After each complete, checked extract, the service records `StagingCases`: the cases the run staged, by `CaseType`
-(`CSoC` or `CSoCCancelledAfterAcceptance`), `State` (the Case Management state a pending case starts in, or `none` for
-invalid cases; a known state with no cases gets `0`) and `Result` (`Pending` or `Invalid`). It is a gauge, so a panel
+(`CSoC` or `CSoCCancelledAfterAcceptance`), `State` (the Case Management state a case starts in, or `none` for invalid
+cases) and `Result` (`Pending`, a load's outcome `Created`, `AlreadyExists`, `StateMismatch` or `Failed`, or `Invalid`;
+each of these for a known state with no such cases gets `0`). It is a gauge, so a panel
 should show the latest value, not a sum. Metrics are exported as CloudWatch embedded metric format logs when
 `AWS_EMF_ENABLED` is `true` with a valid `AWS_EMF_NAMESPACE`: on when deployed, where CDP supplies the namespace, and
 off in Development. With metrics on but no valid namespace, the service logs an error and runs without them. Only listed

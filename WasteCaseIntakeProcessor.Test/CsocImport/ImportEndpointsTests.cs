@@ -897,7 +897,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     private static string CaseCreated(string id, string state) =>
         $$"""
             {
-              "id": "{{id}}", "caseType": "CSoC", "stateId": "{{state}}",
+              "id": "{{id}}", "caseType": "CSoC", "stateId": "{{state}}", "nation": "ENGLAND",
               "timeline": [{ "action": "case-created", "details": { "source": "csoc-import" }, "stateId": "{{state}}" }]
             }
             """;

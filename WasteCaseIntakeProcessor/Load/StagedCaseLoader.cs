@@ -29,11 +29,10 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         CancellationToken cancellationToken
     )
     {
-        CaseIntakeRequest request;
         CaseCreationResult created;
         try
         {
-            request =
+            var request =
                 JsonSerializer.Deserialize<CaseIntakeRequest>(
                     StagedPayload.ToJson(
                         stagedCase.Request ?? throw new InvalidOperationException("The staged case has no request.")
@@ -64,7 +63,7 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
             await caseManagement.AddNoteAsync(
                 created.CaseId,
                 note,
-                new CaseManagementActor(import.NoteAuthor.UserId, import.NoteAuthor.Name, request.Nation),
+                new CaseManagementActor(import.NoteAuthor.UserId, import.NoteAuthor.Name, created.Nation),
                 cancellationToken
             );
         }

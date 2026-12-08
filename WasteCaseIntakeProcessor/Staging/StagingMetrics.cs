@@ -6,8 +6,9 @@ namespace WasteCaseIntakeProcessor.Staging;
 public interface IStagingMetrics
 {
     /// <summary>
-    /// Records the cases a complete extract staged: pending cases per state they start in, 0 for a known state with none,
-    /// and invalid cases (state <c>none</c>). A gauge: the latest value counts, not a sum over runs.
+    /// Records the cases a complete extract staged: the cases that aren't invalid per state they start in and status
+    /// (pending, or a load's outcome), 0 for each status of a known state with none, and invalid cases (state
+    /// <c>none</c>). A gauge: the latest value counts, not a sum over runs.
     /// </summary>
     void RecordStagedCases(string caseType, IReadOnlyCollection<string> states, StagedRunCounts counts);
 }
@@ -15,6 +16,16 @@ public interface IStagingMetrics
 public sealed class StagingMetrics : IStagingMetrics
 {
     private const string NoState = "none";
+
+    // Every status a case that isn't invalid can have, so each is recorded, 0 included, and no gauge keeps a stale value.
+    private static readonly string[] s_validStatuses =
+    [
+        nameof(StagedCaseStatus.Pending),
+        nameof(StagedCaseStatus.Created),
+        nameof(StagedCaseStatus.AlreadyExists),
+        nameof(StagedCaseStatus.StateMismatch),
+        nameof(StagedCaseStatus.Failed),
+    ];
 
     private readonly Gauge<int> _stagingCases;
 
@@ -29,8 +40,12 @@ public sealed class StagingMetrics : IStagingMetrics
 
     public void RecordStagedCases(string caseType, IReadOnlyCollection<string> states, StagedRunCounts counts)
     {
-        foreach (var state in states.Union(counts.State.Keys, StringComparer.Ordinal))
-            Record(caseType, state, nameof(StagedCaseStatus.Pending), counts.State.GetValueOrDefault(state));
+        foreach (var state in states.Union(counts.StatusByState.Keys, StringComparer.Ordinal))
+        {
+            var byStatus = counts.StatusByState.GetValueOrDefault(state) ?? new Dictionary<string, int>();
+            foreach (var status in s_validStatuses)
+                Record(caseType, state, status, byStatus.GetValueOrDefault(status));
+        }
 
         Record(
             caseType,

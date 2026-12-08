@@ -7,7 +7,8 @@ namespace WasteCaseIntakeProcessor.Load;
 /// <summary>
 /// Runs the load runs started from the admin endpoint on this instance, one at a time, after start-up is complete:
 /// sends each pending or failed case of the extract run to Case Management, records the outcome on the staged case, and
-/// the counts on the run. Renews the run's lease after each case, which takes at most two Case Management calls.
+/// the counts on the run. Renews the run's lease before each case, which takes at most two Case Management calls, so a
+/// run that lost its lease while a call hung loads nothing more.
 /// </summary>
 public sealed class LoadBackgroundService(
     ApplicationStartup startup,
@@ -39,11 +40,11 @@ public sealed class LoadBackgroundService(
             var toLoad = await cases.ToLoad(run.Import.CaseTypes, run.ExtractRunId, stoppingToken);
             foreach (var stagedCase in toLoad)
             {
+                if (!await runStore.RenewLease(run.RunId, progress: null, stoppingToken))
+                    throw new StagingRunLostException(run.RunId);
                 var load = await loader.Load(run.Import, stagedCase, stoppingToken);
                 await cases.RecordOutcome(stagedCase.Id, load.Outcome, stoppingToken);
                 counts = Add(counts, load);
-                if (!await runStore.RenewLease(run.RunId, progress: null, stoppingToken))
-                    throw new StagingRunLostException(run.RunId);
             }
 
             if (await Record(runStore, run, StagingRunStatus.Succeeded, counts, error: null))

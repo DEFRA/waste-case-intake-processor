@@ -284,7 +284,7 @@ public class DeclarationCaseTests
             return new HttpResponseMessage(HttpStatusCode.Created)
             {
                 Content = new StringContent(
-                    """{"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED"}""",
+                    """{"id":"01JCASE","caseType":"CSoC","stateId":"ACCEPTED","nation":"ENGLAND"}""",
                     Encoding.UTF8,
                     "application/json"
                 ),

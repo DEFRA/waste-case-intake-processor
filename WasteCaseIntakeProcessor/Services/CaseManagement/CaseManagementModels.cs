@@ -3,11 +3,12 @@ using System.Text.Json.Serialization;
 
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
-/// <summary>The case Case Management created or already had, with its state and timeline (newest first).</summary>
+/// <summary>The case Case Management created or already had, with its state, nation and timeline (newest first).</summary>
 public sealed record CaseCreationResult(
     string CaseId,
     bool IdempotentReplay,
     string StateId,
+    string Nation,
     IReadOnlyList<CaseTimelineEntry> Timeline
 );
 
@@ -45,5 +46,6 @@ public sealed record CaseResponseWire(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("caseType")] string CaseType,
     [property: JsonPropertyName("stateId")] string StateId,
+    [property: JsonPropertyName("nation")] string Nation,
     [property: JsonPropertyName("timeline")] IReadOnlyList<CaseTimelineEntry>? Timeline
 );
