@@ -56,7 +56,7 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
             return Done(status, created, noteAdded: false, noteAddedNow: false);
 
         // Notes can't be made idempotent: a rerun or a crash after the note was added must not add it again.
-        if (HasNote(created, note))
+        if (stagedCase.NoteAdded || HasNote(created, note))
             return Done(status, created, noteAdded: true, noteAddedNow: false);
 
         try
@@ -83,10 +83,11 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         && entry.Details.GetValueOrDefault("source") == source
         && string.Equals(entry.StateId, state, StringComparison.Ordinal);
 
+    // Case Management stores a note's text trimmed.
     private static bool HasNote(CaseCreationResult created, string note) =>
         created.Timeline.Any(entry =>
             entry.Action == NoteAddedAction
-            && string.Equals(entry.Details.GetValueOrDefault("text"), note, StringComparison.Ordinal)
+            && string.Equals(entry.Details.GetValueOrDefault("text")?.Trim(), note.Trim(), StringComparison.Ordinal)
         );
 
     private static StagedCaseLoad Done(

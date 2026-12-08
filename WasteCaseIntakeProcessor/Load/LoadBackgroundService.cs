@@ -30,11 +30,12 @@ public sealed class LoadBackgroundService(
         var duration = Stopwatch.StartNew();
         var counts = new LoadCounts { ExtractRunId = run.ExtractRunId };
         using var scope = scopeFactory.CreateScope();
-        var cases = scope.ServiceProvider.GetRequiredService<IStagingCaseStore>();
         var runStore = scope.ServiceProvider.GetRequiredService<IStagingRunStore>();
-        var loader = scope.ServiceProvider.GetRequiredService<IStagedCaseLoader>();
         try
         {
+            // Inside the try: creating the staging store reaches Mongo, so a failure fails the run, not the service.
+            var cases = scope.ServiceProvider.GetRequiredService<IStagingCaseStore>();
+            var loader = scope.ServiceProvider.GetRequiredService<IStagedCaseLoader>();
             var toLoad = await cases.ToLoad(run.Import.CaseTypes, run.ExtractRunId, stoppingToken);
             foreach (var stagedCase in toLoad)
             {

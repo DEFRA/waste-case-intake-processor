@@ -261,6 +261,27 @@ public class LoadBackgroundServiceTests
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task Run_when_the_staging_store_cant_be_created_records_the_run_failed_and_keeps_the_service_running()
+    {
+        using var service = await StartService(_ => throw new TimeoutException("Mongo unreachable"));
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Failed,
+                new LoadCounts { ExtractRunId = "extract-1" },
+                new StagingRunError { Type = "TimeoutException" },
+                Arg.Any<CancellationToken>()
+            );
+        Assert.False(service.ExecuteTask!.IsCompleted);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     private bool FinishWasCalled() =>
         _runStore.ReceivedCalls().Any(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.FinishLoad));
 
@@ -290,12 +311,12 @@ public class LoadBackgroundServiceTests
             LastSeenRunId = "extract-1",
         };
 
-    private async Task<LoadBackgroundService> StartService()
+    private async Task<LoadBackgroundService> StartService(Func<IServiceProvider, IStagingCaseStore>? cases = null)
     {
         var startup = new ApplicationStartup();
         startup.MarkStarted();
         var provider = new ServiceCollection()
-            .AddSingleton(_cases)
+            .AddSingleton(cases ?? (_ => _cases))
             .AddSingleton(_runStore)
             .AddSingleton(_loader)
             .BuildServiceProvider();

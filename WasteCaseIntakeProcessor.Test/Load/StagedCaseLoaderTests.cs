@@ -114,6 +114,32 @@ public class StagedCaseLoaderTests
     }
 
     [Fact]
+    public async Task Load_when_the_case_has_the_note_as_case_management_trimmed_it_adds_no_second_note()
+    {
+        const string note = "Cancelled by a@b.test on 2026-02-10T14:30:00Z before this case was imported. Reason: x \n";
+        CreateReturns(Result("CANCELLED", replay: true, NoteEntry(note.Trim()), Created("CANCELLED")));
+
+        var load = await Loader().Load(s_import, Staged("CANCELLED", note), Token);
+
+        await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
+        Assert.True(load.Outcome.NoteAdded);
+        Assert.False(load.NoteAddedNow);
+    }
+
+    [Fact]
+    public async Task Load_when_an_earlier_load_added_the_note_adds_no_second_note()
+    {
+        CreateReturns(Result("ACCEPTED", replay: true, Created("ACCEPTED")));
+
+        var load = await Loader().Load(s_import, Staged("ACCEPTED", Note) with { NoteAdded = true }, Token);
+
+        await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
+        Assert.Equal(StagedCaseStatus.AlreadyExists, load.Outcome.Status);
+        Assert.True(load.Outcome.NoteAdded);
+        Assert.False(load.NoteAddedNow);
+    }
+
+    [Fact]
     public async Task Load_when_live_intake_created_the_case_adds_no_note()
     {
         CreateReturns(Result("ACCEPTED", replay: true, Created("ACCEPTED", source: "other-source")));
