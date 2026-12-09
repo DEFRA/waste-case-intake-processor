@@ -48,6 +48,18 @@ public interface IStagingCaseStore
     );
 
     /// <summary>
+    /// What a load left on the cases of the case types the run saw: the cases that aren't invalid against those loaded
+    /// (created or found in their state), in total and by state and nation, and the cases behind each difference (not
+    /// loaded, in another state, or invalid with a Case Management case), at most <paramref name="limit"/> of each.
+    /// </summary>
+    Task<StagedLoadSummary> LoadSummary(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        int limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
     /// The invalid cases of the case types by reason: the exact count and the first source ids, in id order.
     /// </summary>
     Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
@@ -262,6 +274,136 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         };
     }
 
+    public async Task<StagedLoadSummary> LoadSummary(
+        IReadOnlyCollection<string> caseTypes,
+        string runId,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        var valid = new BsonDocument(
+            Match,
+            new BsonDocument(StatusField, new BsonDocument("$ne", nameof(StagedCaseStatus.Invalid)))
+        );
+        var loaded = WithStatus(StagedCaseStatus.Created, StagedCaseStatus.AlreadyExists);
+        var nation = $"${RequestElement}.nation";
+        BsonDocument[] stages =
+        [
+            new(Match, new BsonDocument { { "caseType", AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
+            new(
+                "$facet",
+                new BsonDocument
+                {
+                    {
+                        "stagedState",
+                        new BsonArray { valid, CountBy($"${StateField}") }
+                    },
+                    {
+                        "stagedNation",
+                        new BsonArray { valid, CountBy(nation) }
+                    },
+                    {
+                        "loadedState",
+                        new BsonArray { loaded, CountBy($"${StateField}") }
+                    },
+                    {
+                        "loadedNation",
+                        new BsonArray { loaded, CountBy(nation) }
+                    },
+                    {
+                        "notLoaded",
+                        IdsByCaseType(WithStatus(StagedCaseStatus.Pending, StagedCaseStatus.Failed), limit)
+                    },
+                    {
+                        "loadedThenInvalid",
+                        IdsByCaseType(
+                            new BsonDocument(
+                                Match,
+                                new BsonDocument
+                                {
+                                    { StatusField, nameof(StagedCaseStatus.Invalid) },
+                                    { "caseId", new BsonDocument("$ne", BsonNull.Value) },
+                                }
+                            ),
+                            limit
+                        )
+                    },
+                    {
+                        "stateMismatches",
+                        new BsonArray
+                        {
+                            WithStatus(StagedCaseStatus.StateMismatch),
+                            new BsonDocument("$sort", new BsonDocument { { "caseType", 1 }, { "sourceSystemId", 1 } }),
+                            new BsonDocument(
+                                "$group",
+                                new BsonDocument
+                                {
+                                    { "_id", BsonNull.Value },
+                                    { CountField, new BsonDocument("$sum", 1) },
+                                    {
+                                        "cases",
+                                        new BsonDocument(
+                                            "$push",
+                                            new BsonDocument
+                                            {
+                                                { "caseType", "$caseType" },
+                                                { "sourceSystemId", "$sourceSystemId" },
+                                                { StateField, $"${StateField}" },
+                                                { "caseState", "$caseState" },
+                                            }
+                                        )
+                                    },
+                                }
+                            ),
+                            new BsonDocument(
+                                "$project",
+                                new BsonDocument
+                                {
+                                    { CountField, 1 },
+                                    { "cases", new BsonDocument("$slice", new BsonArray { "$cases", limit }) },
+                                }
+                            ),
+                        }
+                    },
+                }
+            ),
+        ];
+
+        var result = await (
+            await Collection.AggregateAsync(
+                PipelineDefinition<StagedCase, BsonDocument>.Create(stages),
+                cancellationToken: cancellationToken
+            )
+        ).SingleAsync(cancellationToken);
+
+        var mismatches = result["stateMismatches"].AsBsonArray.Select(group => group.AsBsonDocument).SingleOrDefault();
+        var mismatchCount = mismatches?[CountField].AsInt32 ?? 0;
+        return new StagedLoadSummary
+        {
+            Staged = LoadCounts(result["stagedState"], result["stagedNation"]),
+            Loaded = LoadCounts(result["loadedState"], result["loadedNation"]),
+            NotLoaded = IdLists(result["notLoaded"], limit),
+            LoadedThenInvalid = IdLists(result["loadedThenInvalid"], limit),
+            StateMismatches = new StateMismatchList
+            {
+                Count = mismatchCount,
+                Cases =
+                [
+                    .. (mismatches?["cases"].AsBsonArray ?? [])
+                        .Select(item => item.AsBsonDocument)
+                        .Select(item => new StateMismatchCase
+                        {
+                            CaseType = item["caseType"].AsString,
+                            SourceSystemId = item["sourceSystemId"].AsString,
+                            State = NullableString(item.GetValue(StateField, BsonNull.Value)),
+                            CaseState = NullableString(item.GetValue("caseState", BsonNull.Value)),
+                        }),
+                ],
+                Truncated = mismatchCount > limit,
+            },
+        };
+    }
+
     public async Task<IReadOnlyDictionary<string, StagedIdList>> InvalidIds(
         IReadOnlyCollection<string> caseTypes,
         int limit,
@@ -314,6 +456,60 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     }
 
     private static BsonDocument AnyOf(IReadOnlyCollection<string> values) => new("$in", new BsonArray(values));
+
+    private static BsonDocument WithStatus(params StagedCaseStatus[] statuses) =>
+        new(Match, new BsonDocument(StatusField, AnyOf([.. statuses.Select(status => status.ToString())])));
+
+    // The first source ids per case type, in id order, with the exact count.
+    private static BsonArray IdsByCaseType(BsonDocument match, int limit) =>
+        [
+            match,
+            new BsonDocument("$sort", new BsonDocument("sourceSystemId", 1)),
+            new BsonDocument(
+                "$group",
+                new BsonDocument
+                {
+                    { "_id", "$caseType" },
+                    { CountField, new BsonDocument("$sum", 1) },
+                    { "ids", new BsonDocument("$push", "$sourceSystemId") },
+                }
+            ),
+            new BsonDocument(
+                "$project",
+                new BsonDocument
+                {
+                    { CountField, 1 },
+                    { "ids", new BsonDocument("$slice", new BsonArray { "$ids", limit }) },
+                }
+            ),
+        ];
+
+    private static Dictionary<string, StagedIdList> IdLists(BsonValue groups, int limit) =>
+        groups
+            .AsBsonArray.Select(group => group.AsBsonDocument)
+            .ToDictionary(
+                group => Key(group["_id"]),
+                group => new StagedIdList
+                {
+                    Count = group[CountField].AsInt32,
+                    Ids = [.. group["ids"].AsBsonArray.Select(id => id.AsString)],
+                    Truncated = group[CountField].AsInt32 > limit,
+                },
+                StringComparer.Ordinal
+            );
+
+    private static StagedLoadCounts LoadCounts(BsonValue byState, BsonValue byNation)
+    {
+        var state = Counts(byState);
+        return new StagedLoadCounts
+        {
+            Cases = state.Values.Sum(),
+            State = state,
+            Nation = Counts(byNation),
+        };
+    }
+
+    private static string? NullableString(BsonValue value) => value.IsBsonNull ? null : value.AsString;
 
     private static BsonDocument CountBy(BsonValue key) =>
         new("$group", new BsonDocument { { "_id", key }, { CountField, new BsonDocument("$sum", 1) } });
