@@ -5,19 +5,21 @@ updates:
     directory: /
     open-pull-requests-limit: 10
 
-    # Group the test dependencies into a shared PR.
-    groups:
-      testing:
-        patterns:
-          - 'Microsoft.NET.Test.Sdk'
-          - 'NSubstitute'
-          - 'xunit*'
-
     # Schedule run every Monday, local time
     schedule:
       interval: weekly
       time: '10:30'
       timezone: 'Europe/London'
+
+    groups:
+      nuget:
+        applies-to: version-updates
+        patterns:
+          - '*'
+      nuget-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
 
     allow:
       - dependency-type: direct
@@ -31,3 +33,8 @@ updates:
       interval: weekly
       time: '10:30'
       timezone: 'Europe/London'
+
+    groups:
+      github-actions:
+        patterns:
+          - '*'
