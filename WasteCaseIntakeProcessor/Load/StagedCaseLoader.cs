@@ -109,7 +109,7 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         );
 
     // A reason, never a response body or message, so no personal data reaches the staging row.
-    private static string Describe(Exception exception) =>
+    internal static string Describe(Exception exception) =>
         exception switch
         {
             IntakeEventProcessingException processing => processing.Reason,

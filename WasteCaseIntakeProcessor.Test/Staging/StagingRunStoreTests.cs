@@ -501,6 +501,54 @@ public class StagingRunStoreTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task SaveLoadCheck_stores_the_check_on_a_running_load_and_nothing_once_it_has_ended()
+    {
+        var store = CreateStore();
+        var run = await store.TryStart(CaseType, StagingRunKind.Load, StartedBy, Token);
+        var check = new LoadCheck
+        {
+            AllMatch = false,
+            Rows = [StagingCheckRow.Of("total", "cases", 2, 1)],
+            NotLoaded = new Dictionary<string, StagedIdList>
+            {
+                ["CSoC"] = new()
+                {
+                    Count = 1,
+                    Ids = ["a"],
+                    Truncated = false,
+                },
+            },
+            StateMismatches = new StateMismatchList
+            {
+                Count = 0,
+                Cases = [],
+                Truncated = false,
+            },
+            LoadedThenInvalid = new Dictionary<string, StagedIdList>(),
+            CaseManagementTotals = new Dictionary<string, CaseManagementTotal>
+            {
+                ["ENGLAND"] = new() { Cases = 1 },
+                ["WALES"] = new() { Error = "http-502" },
+            },
+        };
+
+        var saved = await store.SaveLoadCheck(run!.Id, check, Token);
+        await store.FinishLoad(run.Id, StagingRunStatus.Succeeded, new LoadCounts { ExtractRunId = "x" }, null, Token);
+        var afterEnd = await store.SaveLoadCheck(run.Id, check with { AllMatch = true }, Token);
+
+        Assert.True(saved);
+        Assert.False(afterEnd);
+        var stored = (await store.Get(run.Id, Token))!.LoadCheck!;
+        Assert.False(stored.AllMatch);
+        Assert.Equal(["a"], stored.NotLoaded["CSoC"].Ids);
+        Assert.Equal(
+            (1, null),
+            (stored.CaseManagementTotals["ENGLAND"].Cases, stored.CaseManagementTotals["ENGLAND"].Error)
+        );
+        Assert.Equal("http-502", stored.CaseManagementTotals["WALES"].Error);
+    }
+
+    [Fact]
     public async Task LatestExtract_returns_the_case_types_most_recently_started_extract_whatever_its_status()
     {
         var store = CreateStore();

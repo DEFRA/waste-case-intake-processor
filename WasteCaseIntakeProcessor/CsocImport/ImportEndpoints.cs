@@ -206,6 +206,7 @@ public static class ImportEndpoints
         DeleteCounts? Delete,
         LoadCounts? Load,
         StagingCheck? Check,
+        LoadCheck? LoadCheck,
         StagingRunError? Error
     )
     {
@@ -222,6 +223,7 @@ public static class ImportEndpoints
                 run.Delete,
                 run.Load,
                 run.Check,
+                run.LoadCheck,
                 run.Error
             );
     }

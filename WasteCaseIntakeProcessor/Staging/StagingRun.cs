@@ -49,6 +49,9 @@ public sealed record StagingRun
     /// <summary>A complete extract's first check, once it has run.</summary>
     public StagingCheck? Check { get; init; }
 
+    /// <summary>A complete load's check, once it has run.</summary>
+    public LoadCheck? LoadCheck { get; init; }
+
     /// <summary>Why a <see cref="StagingRunStatus.Failed"/> run failed.</summary>
     public StagingRunError? Error { get; init; }
 }
@@ -81,10 +84,12 @@ public static class StagingRunKind
     public const string Load = "load";
 }
 
-/// <summary>The steps of an extract run, as a failure records them.</summary>
+/// <summary>The steps of an extract or load run, as a failure records them.</summary>
 public static class StagingRunStep
 {
     public const string Extract = "extract";
+
+    public const string Load = "load";
 
     public const string Check = "check";
 }
