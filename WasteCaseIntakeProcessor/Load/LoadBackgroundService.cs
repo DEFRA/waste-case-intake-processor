@@ -7,9 +7,9 @@ namespace WasteCaseIntakeProcessor.Load;
 /// <summary>
 /// Runs the load runs started from the admin endpoint on this instance, one at a time, after start-up is complete:
 /// sends each pending or failed case of the extract run to Case Management, records the outcome on the staged case and
-/// the counts on the run, then checks the result and saves the check on the run. Renews the run's lease before each
-/// case, which takes at most two Case Management calls, so a run that lost its lease while a call hung loads nothing
-/// more.
+/// the counts on the run, then checks the result, saves the check and records the metric. Renews the run's lease before
+/// each case, which takes at most two Case Management calls, so a run that lost its lease while a call hung loads
+/// nothing more.
 /// </summary>
 public sealed class LoadBackgroundService(
     ApplicationStartup startup,
@@ -53,12 +53,16 @@ public sealed class LoadBackgroundService(
             var check = await scope
                 .ServiceProvider.GetRequiredService<ILoadChecker>()
                 .Check(run.Import, run.ExtractRunId, stoppingToken);
+            var staged = await CountByCaseType(cases, run, stoppingToken);
             if (!await runStore.SaveLoadCheck(run.RunId, check, stoppingToken))
                 throw new StagingRunLostException(run.RunId);
             LogDifferences(run, check);
 
             if (await Record(runStore, run, StagingRunStatus.Succeeded, counts, error: null))
+            {
                 LogFinished(run, counts, duration.ElapsedMilliseconds);
+                RecordMetrics(scope, run.Import, staged);
+            }
         }
         catch (StagingRunLostException exception)
         {
@@ -100,6 +104,29 @@ public sealed class LoadBackgroundService(
                 new StagingRunError { Type = exception.GetType().Name, Step = step }
             );
         }
+    }
+
+    private static async Task<Dictionary<string, StagedRunCounts>> CountByCaseType(
+        IStagingCaseStore cases,
+        LoadRun run,
+        CancellationToken cancellationToken
+    )
+    {
+        var staged = new Dictionary<string, StagedRunCounts>(StringComparer.Ordinal);
+        foreach (var caseType in run.Import.CaseTypes)
+            staged[caseType] = await cases.CountRun([caseType], run.ExtractRunId, cancellationToken);
+        return staged;
+    }
+
+    private static void RecordMetrics(
+        IServiceScope scope,
+        ImportDefinition import,
+        Dictionary<string, StagedRunCounts> staged
+    )
+    {
+        var metrics = scope.ServiceProvider.GetRequiredService<IStagingMetrics>();
+        foreach (var (caseType, counts) in staged)
+            metrics.RecordStagedCases(caseType, import.StatesByCaseType[caseType], counts);
     }
 
     private static LoadCounts Add(LoadCounts counts, StagedCaseLoad load) =>

@@ -10,6 +10,7 @@ public static class CsocImportDefinition
         "CSoC",
         CsocCaseIntakeMapper.CaseType,
         CsocCaseIntakeMapper.ImportCaseTypes,
+        CsocCaseIntakeMapper.ImportStatesByCaseType,
         CsocCaseIntakeMapper.ImportSource,
         new ImportNoteAuthor("csoc-import", "CSoC import")
     );

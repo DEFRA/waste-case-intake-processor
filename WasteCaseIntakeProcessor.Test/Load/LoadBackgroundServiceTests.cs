@@ -16,6 +16,11 @@ public class LoadBackgroundServiceTests
         "Test",
         "TestCaseType",
         ["TestCaseType", "SecondTestCaseType"],
+        new Dictionary<string, IReadOnlyCollection<string>>
+        {
+            ["TestCaseType"] = ["ACCEPTED", "REJECTED"],
+            ["SecondTestCaseType"] = ["CANCELLED"],
+        },
         "test-import",
         new ImportNoteAuthor("test-import", "Test import")
     );
@@ -24,6 +29,7 @@ public class LoadBackgroundServiceTests
     private readonly IStagingRunStore _runStore = Substitute.For<IStagingRunStore>();
     private readonly IStagedCaseLoader _loader = Substitute.For<IStagedCaseLoader>();
     private readonly ILoadChecker _checker = Substitute.For<ILoadChecker>();
+    private readonly IStagingMetrics _metrics = Substitute.For<IStagingMetrics>();
     private readonly LoadRuns _runs = new();
     private readonly LogCapture<LoadBackgroundService> _log = new();
 
@@ -32,6 +38,9 @@ public class LoadBackgroundServiceTests
         _checker
             .Check(Arg.Any<ImportDefinition>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Check(allMatch: true));
+        _cases
+            .CountRun(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Counts(0));
         _runStore.SaveLoadCheck(Arg.Any<string>(), Arg.Any<LoadCheck>(), Arg.Any<CancellationToken>()).Returns(true);
         _runStore.RenewLease(Arg.Any<string>(), null, Arg.Any<CancellationToken>()).Returns(true);
         _runStore
@@ -201,6 +210,7 @@ public class LoadBackgroundServiceTests
                 new StagingRunError { Type = "TimeoutException", Step = "load" },
                 Arg.Any<CancellationToken>()
             );
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -241,6 +251,7 @@ public class LoadBackgroundServiceTests
                 null,
                 Arg.Any<CancellationToken>()
             );
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
     }
 
     [Fact]
@@ -288,6 +299,7 @@ public class LoadBackgroundServiceTests
             () => _log.Entries.Any(entry => entry.Message.Contains("no longer running", StringComparison.Ordinal)),
             "the take-over to be logged"
         );
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
@@ -411,6 +423,62 @@ public class LoadBackgroundServiceTests
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task Run_records_the_staged_cases_of_each_case_type_once_it_has_succeeded()
+    {
+        ToLoadReturns();
+        var first = Counts(3);
+        var second = Counts(1);
+        CountRunReturns("TestCaseType", first);
+        CountRunReturns("SecondTestCaseType", second);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(
+            () => _metrics.ReceivedCalls().Count() == 2,
+            "the staged cases of both case types to be recorded"
+        );
+        Received.InOrder(() =>
+        {
+            _runStore.FinishLoad(
+                "load-1",
+                StagingRunStatus.Succeeded,
+                Arg.Any<LoadCounts>(),
+                null,
+                Arg.Any<CancellationToken>()
+            );
+            _metrics.RecordStagedCases("TestCaseType", s_import.StatesByCaseType["TestCaseType"], first);
+            _metrics.RecordStagedCases("SecondTestCaseType", s_import.StatesByCaseType["SecondTestCaseType"], second);
+        });
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Run_when_counting_the_staged_cases_fails_records_the_run_failed_at_the_check()
+    {
+        ToLoadReturns();
+        _cases
+            .CountRun(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TimeoutException());
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Failed,
+                Arg.Any<LoadCounts>(),
+                new StagingRunError { Type = "TimeoutException", Step = "check" },
+                Arg.Any<CancellationToken>()
+            );
+        _metrics.DidNotReceiveWithAnyArgs().RecordStagedCases(default!, default!, default!);
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     private static LoadCheck Check(bool allMatch) =>
         new()
         {
@@ -426,6 +494,25 @@ public class LoadBackgroundServiceTests
             LoadedThenInvalid = new Dictionary<string, StagedIdList>(),
             CaseManagementTotals = new Dictionary<string, CaseManagementTotal>(),
         };
+
+    private static StagedRunCounts Counts(int cases) =>
+        new()
+        {
+            Cases = cases,
+            Status = new Dictionary<string, int>(),
+            State = new Dictionary<string, int>(),
+            InvalidReason = new Dictionary<string, int>(),
+            Nation = new Dictionary<string, int>(),
+        };
+
+    private void CountRunReturns(string caseType, StagedRunCounts counts) =>
+        _cases
+            .CountRun(
+                Arg.Is<IReadOnlyCollection<string>>(types => types.SequenceEqual(new[] { caseType })),
+                "extract-1",
+                Arg.Any<CancellationToken>()
+            )
+            .Returns(counts);
 
     private bool FinishWasCalled() =>
         _runStore.ReceivedCalls().Any(call => call.GetMethodInfo().Name == nameof(IStagingRunStore.FinishLoad));
@@ -465,6 +552,7 @@ public class LoadBackgroundServiceTests
             .AddSingleton(_runStore)
             .AddSingleton(_loader)
             .AddSingleton(_checker)
+            .AddSingleton(_metrics)
             .BuildServiceProvider();
         var service = new LoadBackgroundService(
             startup,

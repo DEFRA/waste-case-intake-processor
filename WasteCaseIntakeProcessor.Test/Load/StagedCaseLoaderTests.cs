@@ -22,6 +22,7 @@ public class StagedCaseLoaderTests
         "Test",
         "TestCaseType",
         ["TestCaseType"],
+        new Dictionary<string, IReadOnlyCollection<string>> { ["TestCaseType"] = ["ACCEPTED"] },
         "test-import",
         new ImportNoteAuthor("test-import", "Test import")
     );
