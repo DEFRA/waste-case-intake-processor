@@ -80,6 +80,9 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
 
     private const string RequestElement = "request";
     private const string Match = "$match";
+    private const string Group = "$group";
+    private const string CaseTypeField = "caseType";
+    private const string SourceSystemIdField = "sourceSystemId";
     private const string StatusField = "status";
     private const string StateField = "state";
     private const string CountField = "count";
@@ -202,7 +205,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         var invalid = new BsonDocument(Match, new BsonDocument(StatusField, nameof(StagedCaseStatus.Invalid)));
         BsonDocument[] stages =
         [
-            new(Match, new BsonDocument { { "caseType", AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
+            new(Match, new BsonDocument { { CaseTypeField, AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
             new(
                 "$facet",
                 new BsonDocument
@@ -288,7 +291,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         var nation = $"${RequestElement}.nation";
         BsonDocument[] stages =
         [
-            new(Match, new BsonDocument { { "caseType", AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
+            new(Match, new BsonDocument { { CaseTypeField, AnyOf(caseTypes) }, { "lastSeenRunId", runId } }),
             new(
                 "$facet",
                 new BsonDocument
@@ -332,9 +335,12 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         new BsonArray
                         {
                             WithStatus(StagedCaseStatus.StateMismatch),
-                            new BsonDocument("$sort", new BsonDocument { { "caseType", 1 }, { "sourceSystemId", 1 } }),
                             new BsonDocument(
-                                "$group",
+                                "$sort",
+                                new BsonDocument { { CaseTypeField, 1 }, { SourceSystemIdField, 1 } }
+                            ),
+                            new BsonDocument(
+                                Group,
                                 new BsonDocument
                                 {
                                     { "_id", BsonNull.Value },
@@ -345,8 +351,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                                             "$push",
                                             new BsonDocument
                                             {
-                                                { "caseType", "$caseType" },
-                                                { "sourceSystemId", "$sourceSystemId" },
+                                                { CaseTypeField, $"${CaseTypeField}" },
+                                                { SourceSystemIdField, $"${SourceSystemIdField}" },
                                                 { StateField, $"${StateField}" },
                                                 { "caseState", "$caseState" },
                                             }
@@ -392,8 +398,8 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                         .Select(item => item.AsBsonDocument)
                         .Select(item => new StateMismatchCase
                         {
-                            CaseType = item["caseType"].AsString,
-                            SourceSystemId = item["sourceSystemId"].AsString,
+                            CaseType = item[CaseTypeField].AsString,
+                            SourceSystemId = item[SourceSystemIdField].AsString,
                             State = NullableString(item.GetValue(StateField, BsonNull.Value)),
                             CaseState = NullableString(item.GetValue("caseState", BsonNull.Value)),
                         }),
@@ -413,16 +419,20 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
         [
             new(
                 Match,
-                new BsonDocument { { "caseType", AnyOf(caseTypes) }, { StatusField, nameof(StagedCaseStatus.Invalid) } }
+                new BsonDocument
+                {
+                    { CaseTypeField, AnyOf(caseTypes) },
+                    { StatusField, nameof(StagedCaseStatus.Invalid) },
+                }
             ),
-            new("$sort", new BsonDocument("sourceSystemId", 1)),
+            new("$sort", new BsonDocument(SourceSystemIdField, 1)),
             new(
-                "$group",
+                Group,
                 new BsonDocument
                 {
                     { "_id", "$invalidReason" },
                     { CountField, new BsonDocument("$sum", 1) },
-                    { "ids", new BsonDocument("$push", "$sourceSystemId") },
+                    { "ids", new BsonDocument("$push", $"${SourceSystemIdField}") },
                 }
             ),
             new(
@@ -463,14 +473,14 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     private static BsonArray IdsByCaseType(BsonDocument match, int limit) =>
         [
             match,
-            new BsonDocument("$sort", new BsonDocument("sourceSystemId", 1)),
+            new BsonDocument("$sort", new BsonDocument(SourceSystemIdField, 1)),
             new BsonDocument(
-                "$group",
+                Group,
                 new BsonDocument
                 {
-                    { "_id", "$caseType" },
+                    { "_id", $"${CaseTypeField}" },
                     { CountField, new BsonDocument("$sum", 1) },
-                    { "ids", new BsonDocument("$push", "$sourceSystemId") },
+                    { "ids", new BsonDocument("$push", $"${SourceSystemIdField}") },
                 }
             ),
             new BsonDocument(
@@ -511,7 +521,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
     private static string? NullableString(BsonValue value) => value.IsBsonNull ? null : value.AsString;
 
     private static BsonDocument CountBy(BsonValue key) =>
-        new("$group", new BsonDocument { { "_id", key }, { CountField, new BsonDocument("$sum", 1) } });
+        new(Group, new BsonDocument { { "_id", key }, { CountField, new BsonDocument("$sum", 1) } });
 
     private static Dictionary<string, int> Counts(BsonValue groups) =>
         groups
