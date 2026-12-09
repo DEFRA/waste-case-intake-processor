@@ -680,9 +680,29 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
 
         var indexes = await (await Collection().Indexes.ListAsync(Token)).ToListAsync(Token);
 
-        var index = Assert.Single(indexes, i => i["key"].AsBsonDocument.Contains("sourceSystemId"));
+        var index = Assert.Single(indexes, i => i["name"] == "caseType_sourceSystemId");
         Assert.Equal(new BsonDocument { { "caseType", 1 }, { "sourceSystemId", 1 } }, index["key"].AsBsonDocument);
         Assert.True(index["unique"].AsBoolean);
+    }
+
+    [Fact]
+    public async Task Store_creates_an_index_on_case_type_status_and_source_id()
+    {
+        CreateStore();
+
+        var indexes = await (await Collection().Indexes.ListAsync(Token)).ToListAsync(Token);
+
+        var index = Assert.Single(indexes, i => i["name"] == "caseType_status_sourceSystemId");
+        Assert.Equal(
+            new BsonDocument
+            {
+                { "caseType", 1 },
+                { "status", 1 },
+                { "sourceSystemId", 1 },
+            },
+            index["key"].AsBsonDocument
+        );
+        Assert.False(index.Contains("unique"));
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;

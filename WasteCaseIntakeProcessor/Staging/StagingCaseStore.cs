@@ -546,5 +546,9 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                 builder.Ascending(x => x.CaseType).Ascending(x => x.SourceSystemId),
                 new CreateIndexOptions { Unique = true, Name = "caseType_sourceSystemId" }
             ),
+            new(
+                builder.Ascending(x => x.CaseType).Ascending(x => x.Status).Ascending(x => x.SourceSystemId),
+                new CreateIndexOptions { Name = "caseType_status_sourceSystemId" }
+            ),
         ];
 }
