@@ -80,7 +80,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Submitted"))
             .RespondToFilteredSearches(uri =>
-                Totals(uri, ("status=Submitted", 2), ("registrationType=DirectProducer", 2))
+                Totals(uri, ("status=Submitted", 2), ("registrationType=DirectProducer", 2), ("obligationYear=2026", 2))
             );
         await using var factory = CreateFactory(services => UseWasteObligations(services, handler));
 
@@ -105,9 +105,9 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         Assert.Equal(2, tallies.GetProperty("country").GetProperty("missing").GetInt32());
         var check = run.GetProperty("check");
         Assert.True(check.GetProperty("allMatch").GetBoolean());
-        // total; 3 statuses, 2 types and 4 countries with an "other" row each; no years read, so only "other"; staged;
-        // a row per state.
-        Assert.Equal(18, check.GetProperty("rows").GetArrayLength());
+        // total; 3 statuses, 2 types, 4 countries and the year read (2026), with an "other" row each; staged; a row per
+        // state.
+        Assert.Equal(19, check.GetProperty("rows").GetArrayLength());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("state").GetProperty("SUBMITTED").GetInt32());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("nation").GetProperty("ENGLAND").GetInt32());
         Assert.Empty(check.GetProperty("invalidIds").EnumerateObject());
@@ -596,7 +596,13 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
             .RespondWith(HttpStatusCode.OK, TwoDeclarations(secondStatus: "Accepted"))
             .RespondToFilteredSearches(uri =>
-                Totals(uri, ("status=Submitted", 1), ("status=Accepted", 1), ("registrationType=DirectProducer", 2))
+                Totals(
+                    uri,
+                    ("status=Submitted", 1),
+                    ("status=Accepted", 1),
+                    ("registrationType=DirectProducer", 2),
+                    ("obligationYear=2026", 2)
+                )
             );
         var caseManagement = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.Created, CaseCreated("case-a", "SUBMITTED"))
@@ -913,6 +919,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         $$"""
             {
               "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+              "obligationYear": 2026,
               "submitterName": "Sam Producer", "obligationCoveragePercentage": 87.30,
               "organisation": {
                 "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",

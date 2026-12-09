@@ -18,6 +18,7 @@ public class CaseIntakeRequestContractTests
             Id: "65f1f6570bb08052a8a27b01",
             Version: 1,
             Status: "Submitted",
+            ObligationYear: 2026,
             Organisation: new DeclarationOrganisation(
                 Id: Guid.NewGuid(),
                 RegistrationType: "DirectProducer",
@@ -52,6 +53,7 @@ public class CaseIntakeRequestContractTests
             Version: 3,
             Created: new DateTimeOffset(2025, 11, 3, 9, 15, 0, TimeSpan.FromHours(1)),
             Status: "Accepted",
+            ObligationYear: 2026,
             Organisation: new DeclarationOrganisation(
                 Id: Guid.NewGuid(),
                 RegistrationType: "DirectProducer",
