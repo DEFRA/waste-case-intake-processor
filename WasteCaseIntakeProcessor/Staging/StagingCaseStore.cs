@@ -48,9 +48,8 @@ public interface IStagingCaseStore
     );
 
     /// <summary>
-    /// What a load left on the cases of the case types the run saw: the cases that aren't invalid against those loaded
-    /// (created or found in their state), in total and by state and nation, and the cases behind each difference (not
-    /// loaded, in another state, or invalid with a Case Management case), at most <paramref name="limit"/> of each.
+    /// What a load left on the run's cases of these case types: staged against loaded, in total and by state and
+    /// nation, and the cases behind each difference, at most <paramref name="limit"/> of each.
     /// </summary>
     Task<StagedLoadSummary> LoadSummary(
         IReadOnlyCollection<string> caseTypes,

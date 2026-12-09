@@ -1,8 +1,7 @@
 namespace WasteCaseIntakeProcessor.Staging;
 
 /// <summary>
-/// The check after a load: the extract run's staged cases against what the load left on them, and Case Management's
-/// own totals for information. Holds no personal data.
+/// The check after a load: staged against loaded, and Case Management's totals. Holds no personal data.
 /// </summary>
 public sealed record LoadCheck
 {
@@ -20,10 +19,10 @@ public sealed record LoadCheck
     /// <summary>Cases Case Management has in another state, with both states.</summary>
     public required StateMismatchList StateMismatches { get; init; }
 
-    /// <summary>Invalid cases that have a Case Management case (loaded, then invalid on a later extract), by case type.</summary>
+    /// <summary>Cases now invalid that were loaded on an earlier extract, by case type.</summary>
     public required IReadOnlyDictionary<string, StagedIdList> LoadedThenInvalid { get; init; }
 
-    /// <summary>Case Management's case totals per nation, for information; they don't change <see cref="AllMatch"/>.</summary>
+    /// <summary>Case Management's case totals per nation; they don't change <see cref="AllMatch"/>.</summary>
     public required IReadOnlyDictionary<string, CaseManagementTotal> CaseManagementTotals { get; init; }
 }
 

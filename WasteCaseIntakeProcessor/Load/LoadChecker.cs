@@ -6,8 +6,7 @@ namespace WasteCaseIntakeProcessor.Load;
 public interface ILoadChecker
 {
     /// <summary>
-    /// Checks the extract run's staged cases against what the load left on them, and reads Case Management's totals per
-    /// nation for information.
+    /// Checks staged against loaded for the extract run, and reads Case Management's totals per nation.
     /// </summary>
     Task<LoadCheck> Check(ImportDefinition import, string extractRunId, CancellationToken cancellationToken);
 }
