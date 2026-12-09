@@ -24,6 +24,19 @@ public sealed record CaseManagementActor(string UserId, string Name, string Nati
 
 public sealed record CaseNoteRequest(string Text, string ActorName);
 
+/// <summary>The nations Case Management scopes cases by.</summary>
+public static class CaseManagementNations
+{
+    public const string England = "ENGLAND";
+    public const string Wales = "WALES";
+    public const string Scotland = "SCOTLAND";
+    public const string NorthernIreland = "N_IRELAND";
+
+    public static readonly IReadOnlyList<string> All = [England, Wales, Scotland, NorthernIreland];
+}
+
+public sealed record CaseListWire([property: JsonPropertyName("totalCount")] int TotalCount);
+
 public sealed record CaseIntakeRequest(
     string CaseType,
     string SourceSystemId,

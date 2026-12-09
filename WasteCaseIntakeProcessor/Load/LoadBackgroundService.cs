@@ -6,9 +6,10 @@ namespace WasteCaseIntakeProcessor.Load;
 
 /// <summary>
 /// Runs the load runs started from the admin endpoint on this instance, one at a time, after start-up is complete:
-/// sends each pending or failed case of the extract run to Case Management, records the outcome on the staged case, and
-/// the counts on the run. Renews the run's lease before each case, which takes at most two Case Management calls, so a
-/// run that lost its lease while a call hung loads nothing more.
+/// sends each pending or failed case of the extract run to Case Management, records the outcome on the staged case and
+/// the counts on the run, then checks the result, saves the check and records the metric. Renews the run's lease before
+/// each case, which takes at most two Case Management calls, so a run that lost its lease while a call hung loads
+/// nothing more.
 /// </summary>
 public sealed class LoadBackgroundService(
     ApplicationStartup startup,
@@ -32,6 +33,7 @@ public sealed class LoadBackgroundService(
         var counts = new LoadCounts { ExtractRunId = run.ExtractRunId };
         using var scope = scopeFactory.CreateScope();
         var runStore = scope.ServiceProvider.GetRequiredService<IStagingRunStore>();
+        var step = StagingRunStep.Load;
         try
         {
             // Inside the try: creating the staging store reaches Mongo, so a failure fails the run, not the service.
@@ -47,8 +49,20 @@ public sealed class LoadBackgroundService(
                 counts = Add(counts, load);
             }
 
+            step = StagingRunStep.Check;
+            var check = await scope
+                .ServiceProvider.GetRequiredService<ILoadChecker>()
+                .Check(run.Import, run.ExtractRunId, stoppingToken);
+            var staged = await CountByCaseType(cases, run, stoppingToken);
+            if (!await runStore.SaveLoadCheck(run.RunId, check, stoppingToken))
+                throw new StagingRunLostException(run.RunId);
+            LogDifferences(run, check);
+
             if (await Record(runStore, run, StagingRunStatus.Succeeded, counts, error: null))
+            {
                 LogFinished(run, counts, duration.ElapsedMilliseconds);
+                RecordMetrics(scope, run.Import, staged);
+            }
         }
         catch (StagingRunLostException exception)
         {
@@ -75,9 +89,10 @@ public sealed class LoadBackgroundService(
         {
             logger.LogError(
                 exception,
-                "{Import} load run {RunId} failed after {DurationMs} ms: {ErrorType}",
+                "{Import} load run {RunId} failed at {Step} after {DurationMs} ms: {ErrorType}",
                 run.Import.Name,
                 run.RunId,
+                step,
                 duration.ElapsedMilliseconds,
                 exception.GetType().Name
             );
@@ -86,9 +101,32 @@ public sealed class LoadBackgroundService(
                 run,
                 StagingRunStatus.Failed,
                 counts,
-                new StagingRunError { Type = exception.GetType().Name }
+                new StagingRunError { Type = exception.GetType().Name, Step = step }
             );
         }
+    }
+
+    private static async Task<Dictionary<string, StagedRunCounts>> CountByCaseType(
+        IStagingCaseStore cases,
+        LoadRun run,
+        CancellationToken cancellationToken
+    )
+    {
+        var staged = new Dictionary<string, StagedRunCounts>(StringComparer.Ordinal);
+        foreach (var caseType in run.Import.CaseTypes)
+            staged[caseType] = await cases.CountRun([caseType], run.ExtractRunId, cancellationToken);
+        return staged;
+    }
+
+    private static void RecordMetrics(
+        IServiceScope scope,
+        ImportDefinition import,
+        Dictionary<string, StagedRunCounts> staged
+    )
+    {
+        var metrics = scope.ServiceProvider.GetRequiredService<IStagingMetrics>();
+        foreach (var (caseType, counts) in staged)
+            metrics.RecordStagedCases(caseType, import.StatesByCaseType[caseType], counts);
     }
 
     private static LoadCounts Add(LoadCounts counts, StagedCaseLoad load) =>
@@ -137,6 +175,20 @@ public sealed class LoadBackgroundService(
             );
             return false;
         }
+    }
+
+    // A difference is a finding, not a failure: the run has succeeded and the check is on its record.
+    private void LogDifferences(LoadRun run, LoadCheck check)
+    {
+        if (!check.AllMatch && logger.IsEnabled(LogLevel.Warning))
+            logger.LogWarning(
+                "{Import} load run {RunId} check found differences: {NotLoaded} not loaded, {StateMismatches} in another state, {LoadedThenInvalid} invalid with a case",
+                run.Import.Name,
+                run.RunId,
+                check.NotLoaded.Values.Sum(ids => ids.Count),
+                check.StateMismatches.Count,
+                check.LoadedThenInvalid.Values.Sum(ids => ids.Count)
+            );
     }
 
     private void LogFinished(LoadRun run, LoadCounts counts, long durationMs)

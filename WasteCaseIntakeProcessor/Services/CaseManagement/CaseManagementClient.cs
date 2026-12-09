@@ -67,6 +67,19 @@ public sealed class CaseManagementClient(
         using var response = await SendAsync(message, cancellationToken);
     }
 
+    public async Task<int> CountCasesAsync(string userId, string nation, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get, "cases?pageSize=1");
+        message.Headers.TryAddWithoutValidation(UserIdHeader, userId);
+        message.Headers.TryAddWithoutValidation(UserNationHeader, nation);
+
+        using var response = await SendAsync(message, cancellationToken);
+        var body =
+            await response.Content.ReadFromJsonAsync<CaseListWire>(JsonOptions, cancellationToken)
+            ?? throw new JsonException("Case list response is missing.");
+        return body.TotalCount;
+    }
+
     // Sends with the client id and key, and turns a refusal into the reason the caller records.
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken cancellationToken)
     {

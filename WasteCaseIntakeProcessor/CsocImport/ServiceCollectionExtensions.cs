@@ -19,6 +19,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<ExtractBackgroundService>();
         services.AddSingleton<LoadRuns>();
         services.AddTransient<IStagedCaseLoader, StagedCaseLoader>();
+        services.AddTransient<ILoadChecker, LoadChecker>();
         services.AddHostedService<LoadBackgroundService>();
 
         return services;

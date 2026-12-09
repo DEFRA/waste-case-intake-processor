@@ -324,6 +324,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
                 "delete",
                 "load",
                 "check",
+                "loadCheck",
                 "error",
             ],
             body.RootElement.EnumerateObject().Select(property => property.Name)
@@ -600,7 +601,15 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         var caseManagement = new StubHttpMessageHandler()
             .RespondWith(HttpStatusCode.Created, CaseCreated("case-a", "SUBMITTED"))
             .RespondWith(HttpStatusCode.Created, CaseCreated("case-b", "ACCEPTED"))
-            .RespondWith(HttpStatusCode.OK, CaseCreated("case-b", "ACCEPTED"));
+            .RespondWith(HttpStatusCode.OK, CaseCreated("case-b", "ACCEPTED"))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(2))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(2))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0));
         await using var factory = CreateFactory(
             services =>
             {
@@ -627,10 +636,37 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         Assert.Equal(2, load.GetProperty("sent").GetInt32());
         Assert.Equal(2, load.GetProperty("created").GetInt32());
         Assert.Equal(1, load.GetProperty("notesAdded").GetInt32());
+        var loadCheck = run.GetProperty("loadCheck");
+        Assert.True(loadCheck.GetProperty("allMatch").GetBoolean());
+        Assert.Contains(
+            loadCheck.GetProperty("rows").EnumerateArray(),
+            row =>
+                row.GetProperty("dimension").GetString() == "total"
+                && row.GetProperty("expected").GetInt32() == 2
+                && row.GetProperty("actual").GetInt32() == 2
+        );
+        Assert.Equal(
+            2,
+            loadCheck.GetProperty("caseManagementTotals").GetProperty("ENGLAND").GetProperty("cases").GetInt32()
+        );
 
         Assert.Equal(
-            [(HttpMethod.Post, "/cases"), (HttpMethod.Post, "/cases"), (HttpMethod.Post, "/cases/case-b/notes")],
+            [
+                (HttpMethod.Post, "/cases"),
+                (HttpMethod.Post, "/cases"),
+                (HttpMethod.Post, "/cases/case-b/notes"),
+                (HttpMethod.Get, "/cases"),
+                (HttpMethod.Get, "/cases"),
+                (HttpMethod.Get, "/cases"),
+                (HttpMethod.Get, "/cases"),
+            ],
             caseManagement.Requests.Select(request => (request.Method, request.RequestUri!.AbsolutePath))
+        );
+        Assert.Equal(
+            ["ENGLAND", "WALES", "SCOTLAND", "N_IRELAND"],
+            caseManagement
+                .Requests.Skip(3)
+                .Select(request => request.Headers.GetValues(CaseManagementClient.UserNationHeader).Single())
         );
         var note = caseManagement.Requests[2];
         Assert.Equal("csoc-import", note.Headers.GetValues(CaseManagementClient.UserIdHeader).Single());
@@ -664,7 +700,8 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             (await second.Content.ReadFromJsonAsync<RunStarted>(TestContext.Current.CancellationToken))!.RunId
         );
         Assert.Equal(0, secondRun.GetProperty("load").GetProperty("sent").GetInt32());
-        Assert.Equal(3, caseManagement.Requests.Count);
+        Assert.True(secondRun.GetProperty("loadCheck").GetProperty("allMatch").GetBoolean());
+        Assert.Equal(0, caseManagement.Requests.Skip(7).Count(request => request.Method == HttpMethod.Post));
     }
 
     [Fact]
@@ -892,6 +929,10 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         services
             .AddHttpClient<ICaseManagementClient, CaseManagementClient>()
             .ConfigurePrimaryHttpMessageHandler(() => handler);
+
+    // Case Management's answer to a list request: only its total matters here.
+    private static string CaseTotal(int total) =>
+        $$"""{ "items": [], "totalCount": {{total}}, "page": 1, "pageSize": 1 }""";
 
     // Case Management's answer for a case the import created in the state.
     private static string CaseCreated(string id, string state) =>

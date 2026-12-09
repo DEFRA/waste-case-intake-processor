@@ -18,11 +18,11 @@ public static class CsocCaseIntakeMapper
 
     private static readonly Dictionary<string, string> RegulatorToNation = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["The Environment Agency"] = "ENGLAND",
-        ["Environment Agency"] = "ENGLAND",
-        ["Natural Resources Wales"] = "WALES",
-        ["Scottish Environment Protection Agency"] = "SCOTLAND",
-        ["Northern Ireland Environment Agency"] = "N_IRELAND",
+        ["The Environment Agency"] = CaseManagementNations.England,
+        ["Environment Agency"] = CaseManagementNations.England,
+        ["Natural Resources Wales"] = CaseManagementNations.Wales,
+        ["Scottish Environment Protection Agency"] = CaseManagementNations.Scotland,
+        ["Northern Ireland Environment Agency"] = CaseManagementNations.NorthernIreland,
     };
 
     private static readonly Dictionary<string, string> StatusToState = new(StringComparer.Ordinal)

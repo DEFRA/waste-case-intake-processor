@@ -21,6 +21,9 @@ public interface IStagingRunStore
     /// <summary>Saves a running run's check. False, and nothing changes, if the run is no longer running.</summary>
     Task<bool> SaveCheck(string runId, StagingCheck check, CancellationToken cancellationToken);
 
+    /// <summary>Saves a running load run's check. False, and nothing changes, if the run is no longer running.</summary>
+    Task<bool> SaveLoadCheck(string runId, LoadCheck check, CancellationToken cancellationToken);
+
     /// <summary>
     /// Records how a running run ended; without counts, the progress saved so far stays. False, and nothing changes, if
     /// the run is no longer running (its lease lapsed and another start interrupted it).
@@ -140,6 +143,9 @@ public sealed class StagingRunStore(
 
     public async Task<bool> SaveCheck(string runId, StagingCheck check, CancellationToken cancellationToken) =>
         await UpdateRunning(runId, s_update.Set(x => x.Check, check), cancellationToken);
+
+    public async Task<bool> SaveLoadCheck(string runId, LoadCheck check, CancellationToken cancellationToken) =>
+        await UpdateRunning(runId, s_update.Set(x => x.LoadCheck, check), cancellationToken);
 
     public async Task<bool> Finish(
         string runId,

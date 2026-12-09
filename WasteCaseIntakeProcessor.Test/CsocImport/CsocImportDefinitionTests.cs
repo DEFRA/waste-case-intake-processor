@@ -1,4 +1,5 @@
 using WasteCaseIntakeProcessor.CsocImport;
+using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Load;
 
 namespace WasteCaseIntakeProcessor.Test.CsocImport;
@@ -13,6 +14,7 @@ public class CsocImportDefinitionTests
                 "CSoC",
                 "CSoC",
                 CsocImportDefinition.Value.CaseTypes,
+                CsocCaseIntakeMapper.ImportStatesByCaseType,
                 "csoc-import",
                 new ImportNoteAuthor("csoc-import", "CSoC import")
             ),

@@ -298,6 +298,34 @@ public class CaseManagementClientTests
         Assert.Null(handler.CapturedMethod);
     }
 
+    [Fact]
+    public async Task CountCasesAsync_asks_for_one_case_as_the_user_in_the_nation_and_returns_the_total()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"items":[],"totalCount":42,"page":1,"pageSize":1}""");
+        var sut = Client(handler);
+
+        var total = await sut.CountCasesAsync("csoc-import", "WALES", TestContext.Current.CancellationToken);
+
+        Assert.Equal(42, total);
+        Assert.Equal(HttpMethod.Get, handler.CapturedMethod);
+        Assert.Equal("https://case-management/cases?pageSize=1", handler.CapturedUri?.ToString());
+        Assert.Equal(ClientId, handler.CapturedClientId);
+        Assert.Equal("csoc-import", handler.CapturedHeader(CaseManagementClient.UserIdHeader));
+        Assert.Equal("WALES", handler.CapturedHeader(CaseManagementClient.UserNationHeader));
+    }
+
+    [Fact]
+    public async Task CountCasesAsync_when_refused_throws_with_the_reason()
+    {
+        var sut = Client(new StubHandler(HttpStatusCode.Forbidden, """{"title":"No"}"""));
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.CountCasesAsync("csoc-import", "WALES", TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal("case-management-unauthorised", exception.Reason);
+    }
+
     private static CaseManagementClient Client(StubHandler handler) =>
         new(
             new HttpClient(handler) { BaseAddress = new Uri("https://case-management/") },

@@ -428,6 +428,92 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
     }
 
     [Fact]
+    public async Task LoadSummary_counts_staged_against_loaded_and_lists_the_cases_behind_each_difference()
+    {
+        var store = CreateStore();
+        await Stage("submitted", "SUBMITTED", "WALES");
+        await Stage("accepted", "ACCEPTED", "ENGLAND");
+        await Load("accepted", new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "ACCEPTED", true, null));
+        await Stage("cancelled", "CANCELLED", "ENGLAND");
+        await Load(
+            "cancelled",
+            new StagedCaseOutcome(StagedCaseStatus.AlreadyExists, "case-2", "CANCELLED", true, null)
+        );
+        await Stage("mismatch", "ACCEPTED", "ENGLAND");
+        await Load(
+            "mismatch",
+            new StagedCaseOutcome(StagedCaseStatus.StateMismatch, "case-3", "SUBMITTED", false, null)
+        );
+        await Stage("failed", "ACCEPTED", "ENGLAND");
+        await Load("failed", new StagedCaseOutcome(StagedCaseStatus.Failed, null, null, false, "http-500"));
+        await store.Upsert(Invalid(1, "run-2", "missing-created") with { SourceSystemId = "invalid" }, Token);
+        await store.Upsert(
+            Invalid(1, "run-2", "missing-created") with
+            {
+                SourceSystemId = "loaded-then-invalid",
+            },
+            Token
+        );
+        await Load(
+            "loaded-then-invalid",
+            new StagedCaseOutcome(StagedCaseStatus.Invalid, "case-4", "ACCEPTED", true, null)
+        );
+        await store.Upsert(Pending(version: 1, runId: "run-1") with { SourceSystemId = "other-run" }, Token);
+
+        var summary = await store.LoadSummary([CaseType], "run-2", limit: 10, Token);
+
+        Assert.Equal(5, summary.Staged.Cases);
+        Assert.Equal(Counts(("SUBMITTED", 1), ("ACCEPTED", 3), ("CANCELLED", 1)), summary.Staged.State);
+        Assert.Equal(Counts(("WALES", 1), ("ENGLAND", 4)), summary.Staged.Nation);
+        Assert.Equal(2, summary.Loaded.Cases);
+        Assert.Equal(Counts(("ACCEPTED", 1), ("CANCELLED", 1)), summary.Loaded.State);
+        Assert.Equal(Counts(("ENGLAND", 2)), summary.Loaded.Nation);
+        var notLoaded = Assert.Single(summary.NotLoaded);
+        Assert.Equal(CaseType, notLoaded.Key);
+        Assert.Equal(["failed", "submitted"], notLoaded.Value.Ids);
+        var mismatch = Assert.Single(summary.StateMismatches.Cases);
+        Assert.Equal(
+            (CaseType, "mismatch", "ACCEPTED", "SUBMITTED"),
+            (mismatch.CaseType, mismatch.SourceSystemId, mismatch.State, mismatch.CaseState)
+        );
+        Assert.Equal(1, summary.StateMismatches.Count);
+        Assert.Equal(["loaded-then-invalid"], Assert.Single(summary.LoadedThenInvalid).Value.Ids);
+    }
+
+    [Fact]
+    public async Task LoadSummary_caps_the_lists_and_keeps_the_exact_counts()
+    {
+        var store = CreateStore();
+        foreach (var id in new[] { "a", "b", "c" })
+            await Stage(id, "ACCEPTED", "ENGLAND");
+        foreach (var id in new[] { "m1", "m2" })
+        {
+            await Stage(id, "ACCEPTED", "ENGLAND");
+            await Load(id, new StagedCaseOutcome(StagedCaseStatus.StateMismatch, "case", "SUBMITTED", false, null));
+        }
+
+        var summary = await store.LoadSummary([CaseType], "run-2", limit: 1, Token);
+
+        var notLoaded = summary.NotLoaded[CaseType];
+        Assert.Equal((3, true), (notLoaded.Count, notLoaded.Truncated));
+        Assert.Equal(["a"], notLoaded.Ids);
+        Assert.Equal((2, true), (summary.StateMismatches.Count, summary.StateMismatches.Truncated));
+        Assert.Equal("m1", Assert.Single(summary.StateMismatches.Cases).SourceSystemId);
+    }
+
+    [Fact]
+    public async Task LoadSummary_for_a_run_with_nothing_staged_is_empty()
+    {
+        var summary = await CreateStore().LoadSummary([CaseType], "run-9", limit: 10, Token);
+
+        Assert.Equal(0, summary.Staged.Cases);
+        Assert.Equal(0, summary.Loaded.Cases);
+        Assert.Empty(summary.NotLoaded);
+        Assert.Equal(0, summary.StateMismatches.Count);
+        Assert.Empty(summary.LoadedThenInvalid);
+    }
+
+    [Fact]
     public async Task RecordOutcome_writes_the_status_case_state_note_flag_and_error()
     {
         var store = CreateStore();
@@ -608,6 +694,19 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
 
     private async Task<List<BsonDocument>> RawDocuments() =>
         await Collection().Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(Token);
+
+    // A pending CSoC case seen by run-2, in the state and nation.
+    private async Task Stage(string sourceSystemId, string state, string nation) =>
+        await CreateStore()
+            .Upsert(
+                Pending(version: 1, runId: "run-2") with
+                {
+                    SourceSystemId = sourceSystemId,
+                    State = state,
+                    Request = Request(state, nation),
+                },
+                Token
+            );
 
     // Records a load outcome on the CSoC case with the source id, as a load does.
     private async Task Load(string sourceSystemId, StagedCaseOutcome outcome)
