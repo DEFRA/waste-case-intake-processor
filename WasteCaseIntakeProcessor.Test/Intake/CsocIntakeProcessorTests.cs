@@ -92,6 +92,7 @@ public class CsocIntakeProcessorTests
                     Id: DeclarationReadId,
                     Version: 1,
                     Status: "Accepted",
+                    ObligationYear: 2026,
                     Organisation: new DeclarationOrganisation(
                         Id: organisationId,
                         RegistrationType: "DirectProducer",
@@ -162,6 +163,7 @@ public class CsocIntakeProcessorTests
                     Id: DeclarationReadId,
                     Version: 1,
                     Status: "Submitted",
+                    ObligationYear: 2026,
                     Organisation: new DeclarationOrganisation(
                         Id: organisationId,
                         RegistrationType: "DirectProducer",
@@ -197,6 +199,7 @@ public class CsocIntakeProcessorTests
             Id: DeclarationReadId,
             Version: 1,
             Status: "Submitted",
+            ObligationYear: 2026,
             Organisation: new DeclarationOrganisation(
                 Id: organisationId,
                 RegistrationType: "DirectProducer",

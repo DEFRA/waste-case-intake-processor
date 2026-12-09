@@ -179,7 +179,7 @@ public static class CsocCaseIntakeMapper
             _ => null,
         };
 
-        if (string.IsNullOrWhiteSpace(organisationName))
+        if (string.IsNullOrWhiteSpace(organisationName) || declaration.ObligationYear is not { } obligationYear)
         {
             throw new IntakeEventProcessingException("invalid-declaration-payload");
         }
@@ -187,6 +187,7 @@ public static class CsocCaseIntakeMapper
         var display = new Dictionary<string, CaseDisplayFieldWire>(StringComparer.Ordinal)
         {
             ["organisationName"] = new(organisationName, "string"),
+            ["obligationYear"] = new(obligationYear.ToString(CultureInfo.InvariantCulture), "number"),
         };
 
         if (declaration.ObligationCoveragePercentage is { } percentage)

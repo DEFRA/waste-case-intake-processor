@@ -509,6 +509,7 @@ public class DeclarationExtractorTests
         $$"""
             {
               "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+              "obligationYear": 2026,
               "organisation": {
                 "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
                 "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
@@ -525,6 +526,7 @@ public class DeclarationExtractorTests
         $$"""
             {
               "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
+              "obligationYear": 2026,
               "organisation": {
                 "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
                 "regulator": "Environment Agency", "name": "Acme Packaging Ltd"

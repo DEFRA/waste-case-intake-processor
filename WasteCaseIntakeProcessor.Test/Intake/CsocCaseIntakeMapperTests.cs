@@ -1,5 +1,6 @@
 using System.Globalization;
 using WasteCaseIntakeProcessor.Intake;
+using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
 
 namespace WasteCaseIntakeProcessor.Test.Intake;
@@ -81,6 +82,7 @@ public class CsocCaseIntakeMapperTests
             Version: 1,
             Created: submittedAt,
             Status: "Submitted",
+            ObligationYear: 2026,
             Organisation: new DeclarationOrganisation(
                 Id: Guid.NewGuid(),
                 RegistrationType: "DirectProducer",
@@ -104,6 +106,7 @@ public class CsocCaseIntakeMapperTests
             Version: 1,
             Created: submittedAt,
             Status: "Submitted",
+            ObligationYear: 2026,
             ObligationCoveragePercentage: 87.3m,
             Organisation: new DeclarationOrganisation(
                 Id: organisationId,
@@ -135,6 +138,7 @@ public class CsocCaseIntakeMapperTests
             Id: "65f1f6570bb08052a8a27b02",
             Version: 1,
             Status: "Submitted",
+            ObligationYear: 2026,
             Organisation: new DeclarationOrganisation(
                 Id: Guid.NewGuid(),
                 RegistrationType: "ComplianceScheme",
@@ -147,6 +151,24 @@ public class CsocCaseIntakeMapperTests
 
         Assert.Equal("COMPLIANCE_SCHEME", intake.ProducerType);
         Assert.Equal("Scheme Operator Ltd", intake.DisplayData["organisationName"].Value);
+    }
+
+    [Fact]
+    public void Map_includes_the_obligation_year_as_a_number()
+    {
+        var intake = CsocCaseIntakeMapper.Map(ImportDeclaration("Submitted"));
+
+        Assert.Equal(new CaseDisplayFieldWire("2026", "number"), intake.DisplayData["obligationYear"]);
+    }
+
+    [Fact]
+    public void Map_when_obligation_year_missing_throws_an_invalid_payload()
+    {
+        var declaration = ImportDeclaration("Submitted") with { ObligationYear = null };
+
+        var exception = Assert.Throws<IntakeEventProcessingException>(() => CsocCaseIntakeMapper.Map(declaration));
+
+        Assert.Equal("invalid-declaration-payload", exception.Reason);
     }
 
     [Theory]
@@ -282,6 +304,7 @@ public class CsocCaseIntakeMapperTests
             Version: 2,
             Created: created ?? DateTimeOffset.Parse("2025-11-03T09:15:00+00:00", CultureInfo.InvariantCulture),
             Status: status,
+            ObligationYear: 2026,
             ObligationCoveragePercentage: 87.3m,
             Organisation: new DeclarationOrganisation(
                 Id: Guid.Parse("5dbef606-3611-42f4-b39f-cad828badc12"),
