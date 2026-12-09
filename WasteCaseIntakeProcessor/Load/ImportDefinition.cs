@@ -14,7 +14,13 @@ public sealed record ImportDefinition(
     IReadOnlyDictionary<string, IReadOnlyCollection<string>> StatesByCaseType,
     string Source,
     ImportNoteAuthor NoteAuthor
-);
+)
+{
+    public IReadOnlyDictionary<string, IReadOnlyCollection<string>> StatesByCaseType { get; } =
+        CaseTypes.All(StatesByCaseType.ContainsKey)
+            ? StatesByCaseType
+            : throw new ArgumentException("Every case type needs its states.", nameof(StatesByCaseType));
+}
 
 /// <summary>The fixed identity an import adds its notes as; the nation is each case's own.</summary>
 public sealed record ImportNoteAuthor(string UserId, string Name);

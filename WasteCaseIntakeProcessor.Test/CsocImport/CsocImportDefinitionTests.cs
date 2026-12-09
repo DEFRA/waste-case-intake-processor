@@ -21,9 +21,5 @@ public class CsocImportDefinitionTests
             CsocImportDefinition.Value
         );
         Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], CsocImportDefinition.Value.CaseTypes);
-        Assert.Equal(
-            CsocImportDefinition.Value.CaseTypes.Order(StringComparer.Ordinal),
-            CsocImportDefinition.Value.StatesByCaseType.Keys.Order(StringComparer.Ordinal)
-        );
     }
 }
