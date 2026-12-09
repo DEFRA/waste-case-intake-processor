@@ -18,7 +18,7 @@ public class LoadBackgroundServiceTests
         ["TestCaseType", "SecondTestCaseType"],
         new Dictionary<string, IReadOnlyCollection<string>>
         {
-            ["TestCaseType"] = ["ACCEPTED", "REJECTED"],
+            ["TestCaseType"] = ["SUBMITTED", "ACCEPTED"],
             ["SecondTestCaseType"] = ["CANCELLED"],
         },
         "test-import",
