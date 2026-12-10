@@ -266,19 +266,16 @@ public class CsocCaseIntakeMapperTests
         var single = CsocCaseIntakeMapper.MapForImport(declaration);
         Assert.Equal(("CSoC", "ACCEPTED"), (accepted.CaseType, accepted.InitialState));
         Assert.Equal(("CSoCCancelledAfterAcceptance", "CANCELLED"), (cancelled.CaseType, cancelled.InitialState));
-        Assert.All(
-            new[] { accepted, cancelled },
-            request =>
-            {
-                Assert.Equal(single.SourceSystemId, request.SourceSystemId);
-                Assert.Equal(declaration.Created, request.CreatedAt);
-                Assert.Equal(CsocCaseIntakeMapper.ImportSource, request.Source);
-                Assert.Equal(single.Nation, request.Nation);
-                Assert.Equal(single.OrgId, request.OrgId);
-                Assert.Equal(single.ProducerType, request.ProducerType);
-                Assert.Equal(single.DisplayData, request.DisplayData);
-            }
-        );
+        Assert.All(new[] { accepted, cancelled }, request =>
+        {
+            Assert.Equal(single.SourceSystemId, request.SourceSystemId);
+            Assert.Equal(declaration.Created, request.CreatedAt);
+            Assert.Equal(CsocCaseIntakeMapper.ImportSource, request.Source);
+            Assert.Equal(single.Nation, request.Nation);
+            Assert.Equal(single.OrgId, request.OrgId);
+            Assert.Equal(single.ProducerType, request.ProducerType);
+            Assert.Equal(single.DisplayData, request.DisplayData);
+        });
     }
 
     [Fact]

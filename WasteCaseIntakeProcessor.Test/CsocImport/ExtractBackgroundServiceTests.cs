@@ -416,10 +416,8 @@ public class ExtractBackgroundServiceTests
         _runs.Enqueue(new ExtractRun("run-1", "operator"));
 
         await Eventually.True(() => _log.Entries.Any(e => e.Level == LogLevel.Warning), "the warning");
-        Assert.Contains(
-            _log.Entries,
-            entry =>
-                entry.Level == LogLevel.Warning && entry.Message.Contains("no longer running", StringComparison.Ordinal)
+        Assert.Contains(_log.Entries, entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("no longer running", StringComparison.Ordinal)
         );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }

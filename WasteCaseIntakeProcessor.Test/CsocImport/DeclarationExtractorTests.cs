@@ -505,45 +505,43 @@ public class DeclarationExtractorTests
         ];
 
     // A declaration that becomes a case: every field the mapper and the decision note need.
-    private static string Valid(string id, int version, string status) =>
-        $$"""
-            {
-              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
-              "obligationYear": 2026,
-              "organisation": {
-                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
-                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
-              },
-              "audit": [
-                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
-                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
-              ]
-            }
-            """;
+    private static string Valid(string id, int version, string status) => $$"""
+        {
+          "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+          "obligationYear": 2026,
+          "organisation": {
+            "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+            "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+          },
+          "audit": [
+            { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+            { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+          ]
+        }
+        """;
 
     // A declaration accepted and then cancelled: it becomes two cases.
-    private static string CancelledAfterAcceptance(string id, int version) =>
-        $$"""
+    private static string CancelledAfterAcceptance(string id, int version) => $$"""
+        {
+          "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
+          "obligationYear": 2026,
+          "organisation": {
+            "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+            "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+          },
+          "audit": [
             {
-              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
-              "obligationYear": 2026,
-              "organisation": {
-                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
-                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
-              },
-              "audit": [
-                {
-                  "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z",
-                  "user": { "email": "producer@acme.test" }
-                },
-                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
-                {
-                  "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },
-                  "reason": "Paid twice"
-                }
-              ]
+              "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z",
+              "user": { "email": "producer@acme.test" }
+            },
+            { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
+            {
+              "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },
+              "reason": "Paid twice"
             }
-            """;
+          ]
+        }
+        """;
 
     // The pages in order; the read of the total at the end (page size 1) gets the last page's total, unless set or
     // made to fail.

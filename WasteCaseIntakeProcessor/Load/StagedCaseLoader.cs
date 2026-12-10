@@ -32,13 +32,12 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         CaseCreationResult created;
         try
         {
-            var request =
-                JsonSerializer.Deserialize<CaseIntakeRequest>(
-                    StagedPayload.ToJson(
-                        stagedCase.Request ?? throw new InvalidOperationException("The staged case has no request.")
-                    ),
-                    CaseManagementClient.JsonOptions
-                ) ?? throw new JsonException("The staged request is empty.");
+            var request = JsonSerializer.Deserialize<CaseIntakeRequest>(
+                StagedPayload.ToJson(
+                    stagedCase.Request ?? throw new InvalidOperationException("The staged case has no request.")
+                ),
+                CaseManagementClient.JsonOptions
+            ) ?? throw new JsonException("The staged request is empty.");
             created = await caseManagement.CreateCaseAsync(request, cancellationToken);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)

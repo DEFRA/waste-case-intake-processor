@@ -43,18 +43,12 @@ public static class ServiceCollectionExtensions
                 }
             );
 
-        httpClient.AddResilienceHandler(
-            CaseManagementOptions.SectionName,
-            static (pipeline, context) =>
-            {
-                var options = context.ServiceProvider.GetRequiredService<IOptions<CaseManagementOptions>>().Value;
-                pipeline.ConfigureTelemetry(NullLoggerFactory.Instance);
-                pipeline
-                    .AddTimeout(options.TotalRequestTimeout)
-                    .AddRetry(options.Retry)
-                    .AddTimeout(options.AttemptTimeout);
-            }
-        );
+        httpClient.AddResilienceHandler(CaseManagementOptions.SectionName, static (pipeline, context) =>
+        {
+            var options = context.ServiceProvider.GetRequiredService<IOptions<CaseManagementOptions>>().Value;
+            pipeline.ConfigureTelemetry(NullLoggerFactory.Instance);
+            pipeline.AddTimeout(options.TotalRequestTimeout).AddRetry(options.Retry).AddTimeout(options.AttemptTimeout);
+        });
 
         return services;
     }

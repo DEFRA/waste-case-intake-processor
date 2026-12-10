@@ -644,12 +644,10 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         Assert.Equal(1, load.GetProperty("notesAdded").GetInt32());
         var loadCheck = run.GetProperty("loadCheck");
         Assert.True(loadCheck.GetProperty("allMatch").GetBoolean());
-        Assert.Contains(
-            loadCheck.GetProperty("rows").EnumerateArray(),
-            row =>
-                row.GetProperty("dimension").GetString() == "total"
-                && row.GetProperty("expected").GetInt32() == 2
-                && row.GetProperty("actual").GetInt32() == 2
+        Assert.Contains(loadCheck.GetProperty("rows").EnumerateArray(), row =>
+            row.GetProperty("dimension").GetString() == "total"
+            && row.GetProperty("expected").GetInt32() == 2
+            && row.GetProperty("actual").GetInt32() == 2
         );
         Assert.Equal(
             2,
@@ -834,13 +832,10 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             .ToList();
 
         Assert.NotEmpty(adminEndpoints);
-        Assert.All(
-            adminEndpoints,
-            endpoint =>
-                Assert.Contains(
-                    endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(),
-                    data => data.Policy is PolicyNames.Run or PolicyNames.Read
-                )
+        Assert.All(adminEndpoints, endpoint =>
+            Assert.Contains(endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), data =>
+                data.Policy is PolicyNames.Run or PolicyNames.Read
+            )
         );
     }
 
@@ -903,34 +898,32 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     private static string TwoDeclarations(string secondStatus, int secondVersion = 1) =>
         Page(Declaration("aaa", "Submitted"), Declaration("bbb", secondStatus, secondVersion));
 
-    private static string Page(params string[] declarations) =>
-        $$"""
-            {
-              "complianceDeclarations": [{{string.Join(", ", declarations)}}],
-              "total": {{declarations.Length}}, "page": 1, "pageSize": 100
-            }
-            """;
+    private static string Page(params string[] declarations) => $$"""
+        {
+          "complianceDeclarations": [{{string.Join(", ", declarations)}}],
+          "total": {{declarations.Length}}, "page": 1, "pageSize": 100
+        }
+        """;
 
     private static string EmptyPage(int total) =>
         $$"""{ "complianceDeclarations": [], "total": {{total}}, "page": 1, "pageSize": 1 }""";
 
     // A declaration that becomes a case, with personal data (a submitter name, emails) the run must not show.
-    private static string Declaration(string id, string status, int version = 1) =>
-        $$"""
-            {
-              "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
-              "obligationYear": 2026,
-              "submitterName": "Sam Producer", "obligationCoveragePercentage": 87.30,
-              "organisation": {
-                "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
-                "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
-              },
-              "audit": [
-                { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
-                { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
-              ]
-            }
-            """;
+    private static string Declaration(string id, string status, int version = 1) => $$"""
+        {
+          "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "{{status}}",
+          "obligationYear": 2026,
+          "submitterName": "Sam Producer", "obligationCoveragePercentage": 87.30,
+          "organisation": {
+            "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+            "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+          },
+          "audit": [
+            { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+            { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "regulator@ea.test" } }
+          ]
+        }
+        """;
 
     private static void UseCaseManagement(IServiceCollection services, StubHttpMessageHandler handler) =>
         services
@@ -942,13 +935,12 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         $$"""{ "items": [], "totalCount": {{total}}, "page": 1, "pageSize": 1 }""";
 
     // Case Management's answer for a case the import created in the state.
-    private static string CaseCreated(string id, string state) =>
-        $$"""
-            {
-              "id": "{{id}}", "caseType": "CSoC", "stateId": "{{state}}", "nation": "ENGLAND",
-              "timeline": [{ "action": "case-created", "details": { "source": "csoc-import" }, "stateId": "{{state}}" }]
-            }
-            """;
+    private static string CaseCreated(string id, string state) => $$"""
+        {
+          "id": "{{id}}", "caseType": "CSoC", "stateId": "{{state}}", "nation": "ENGLAND",
+          "timeline": [{ "action": "case-created", "details": { "source": "csoc-import" }, "stateId": "{{state}}" }]
+        }
+        """;
 
     // A finished extract run, with a check that matches or not (none when null).
     private async Task<StagingRunStore> SeedExtract(StagingRunStatus status, bool? allMatch)

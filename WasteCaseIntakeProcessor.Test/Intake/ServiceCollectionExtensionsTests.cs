@@ -27,11 +27,9 @@ public class ServiceCollectionExtensionsTests
         services.AddLogging();
         services.AddIntakeEventConsumer(configuration);
 
-        Assert.Contains(
-            services,
-            descriptor =>
-                descriptor.ServiceType == typeof(IHostedService)
-                && descriptor.ImplementationType == typeof(IntakeEventConsumer)
+        Assert.Contains(services, descriptor =>
+            descriptor.ServiceType == typeof(IHostedService)
+            && descriptor.ImplementationType == typeof(IntakeEventConsumer)
         );
 
         using var provider = services.BuildServiceProvider();
