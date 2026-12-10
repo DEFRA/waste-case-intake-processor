@@ -171,6 +171,31 @@ public class CsocCaseIntakeMapperTests
         Assert.Equal("invalid-declaration-payload", exception.Reason);
     }
 
+    [Fact]
+    public void Map_includes_the_organisation_reference()
+    {
+        var intake = CsocCaseIntakeMapper.Map(ImportDeclaration("Submitted"));
+
+        Assert.Equal(new CaseDisplayFieldWire("100123", "string"), intake.DisplayData["organisationReference"]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Map_when_organisation_reference_missing_leaves_it_out(string? referenceNumber)
+    {
+        var declaration = ImportDeclaration("Submitted");
+        declaration = declaration with
+        {
+            Organisation = declaration.Organisation! with { ReferenceNumber = referenceNumber },
+        };
+
+        var intake = CsocCaseIntakeMapper.Map(declaration);
+
+        Assert.False(intake.DisplayData.ContainsKey("organisationReference"));
+    }
+
     [Theory]
     [InlineData("Submitted", "SUBMITTED")]
     [InlineData("Accepted", "ACCEPTED")]
@@ -310,7 +335,8 @@ public class CsocCaseIntakeMapperTests
                 Id: Guid.Parse("5dbef606-3611-42f4-b39f-cad828badc12"),
                 RegistrationType: "DirectProducer",
                 Regulator: "Environment Agency",
-                Name: "Acme Packaging Ltd"
+                Name: "Acme Packaging Ltd",
+                ReferenceNumber: "100123"
             )
         );
 }
