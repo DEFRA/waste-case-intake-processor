@@ -242,19 +242,13 @@ public class DeclarationCheckTests
             .ToList();
         Assert.Equal(11, searches.Count);
         Assert.All(searches, search => Assert.Equal((1, 1), (search.Page, search.PageSize)));
-        Assert.All(
-            searches,
-            search =>
-                Assert.Equal(
-                    1,
-                    new object?[]
-                    {
-                        search.Status,
-                        search.ObligationYear,
-                        search.RegistrationType,
-                        search.Country,
-                    }.Count(filter => filter is not null)
+        Assert.All(searches, search =>
+            Assert.Equal(
+                1,
+                new object?[] { search.Status, search.ObligationYear, search.RegistrationType, search.Country }.Count(
+                    filter => filter is not null
                 )
+            )
         );
         Assert.Equal(
             [2025, 2026],

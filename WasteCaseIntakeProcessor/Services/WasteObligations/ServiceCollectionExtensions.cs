@@ -47,18 +47,12 @@ public static class ServiceCollectionExtensions
                 }
             );
 
-        httpClient.AddResilienceHandler(
-            WasteObligationsOptions.SectionName,
-            (pipeline, context) =>
-            {
-                var options = context.ServiceProvider.GetRequiredService<IOptions<WasteObligationsOptions>>().Value;
-                pipeline.ConfigureTelemetry(NullLoggerFactory.Instance);
-                pipeline
-                    .AddTimeout(options.TotalRequestTimeout)
-                    .AddRetry(options.Retry)
-                    .AddTimeout(options.AttemptTimeout);
-            }
-        );
+        httpClient.AddResilienceHandler(WasteObligationsOptions.SectionName, (pipeline, context) =>
+        {
+            var options = context.ServiceProvider.GetRequiredService<IOptions<WasteObligationsOptions>>().Value;
+            pipeline.ConfigureTelemetry(NullLoggerFactory.Instance);
+            pipeline.AddTimeout(options.TotalRequestTimeout).AddRetry(options.Retry).AddTimeout(options.AttemptTimeout);
+        });
 
         // Added after the resilience handler, so it runs inside each attempt.
         httpClient.AddHttpMessageHandler(() => new ResponseBufferingHandler());

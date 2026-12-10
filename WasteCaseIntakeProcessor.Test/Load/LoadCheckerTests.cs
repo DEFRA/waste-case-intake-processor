@@ -86,9 +86,8 @@ public class LoadCheckerTests
         var check = await Checker().Check(s_import, "extract-1", Token);
 
         Assert.False(check.AllMatch);
-        Assert.Contains(
-            check.Rows,
-            row => row is { Dimension: "state", Value: "ACCEPTED", Expected: 3, Actual: 1, Match: false }
+        Assert.Contains(check.Rows, row =>
+            row is { Dimension: "state", Value: "ACCEPTED", Expected: 3, Actual: 1, Match: false }
         );
         Assert.Same(notLoaded, check.NotLoaded);
         Assert.Same(mismatches, check.StateMismatches);

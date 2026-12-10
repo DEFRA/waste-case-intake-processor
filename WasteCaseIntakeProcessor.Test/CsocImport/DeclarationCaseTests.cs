@@ -82,19 +82,16 @@ public class DeclarationCaseTests
             "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
             cancelled.DecisionNote
         );
-        Assert.All(
-            staged,
-            row =>
-            {
-                Assert.Equal(StagedCaseStatus.Pending, row.Status);
-                Assert.Equal(declaration.Id, row.SourceSystemId);
-                Assert.Equal(declaration.Version, row.SourceVersion);
-                Assert.Equal(RunId, row.RunId);
-                Assert.Equal(row.CaseType, row.Request!["caseType"].AsString);
-                Assert.Equal(row.State, row.Request["initialState"].AsString);
-                Assert.Equal("2025-11-03T09:15:00+00:00", row.Request["createdAt"].AsString);
-            }
-        );
+        Assert.All(staged, row =>
+        {
+            Assert.Equal(StagedCaseStatus.Pending, row.Status);
+            Assert.Equal(declaration.Id, row.SourceSystemId);
+            Assert.Equal(declaration.Version, row.SourceVersion);
+            Assert.Equal(RunId, row.RunId);
+            Assert.Equal(row.CaseType, row.Request!["caseType"].AsString);
+            Assert.Equal(row.State, row.Request["initialState"].AsString);
+            Assert.Equal("2025-11-03T09:15:00+00:00", row.Request["createdAt"].AsString);
+        });
     }
 
     [Fact]

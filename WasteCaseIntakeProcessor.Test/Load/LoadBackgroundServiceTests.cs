@@ -106,10 +106,8 @@ public class LoadBackgroundServiceTests
                 null,
                 Arg.Any<CancellationToken>()
             );
-        Assert.Contains(
-            _log.Entries,
-            entry =>
-                entry.Message.Contains("Test load run load-1 started by operator finished", StringComparison.Ordinal)
+        Assert.Contains(_log.Entries, entry =>
+            entry.Message.Contains("Test load run load-1 started by operator finished", StringComparison.Ordinal)
         );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
@@ -346,9 +344,8 @@ public class LoadBackgroundServiceTests
                 Arg.Any<CancellationToken>()
             );
         });
-        Assert.DoesNotContain(
-            _log.Entries,
-            entry => entry.Message.Contains("found differences", StringComparison.Ordinal)
+        Assert.DoesNotContain(_log.Entries, entry =>
+            entry.Message.Contains("found differences", StringComparison.Ordinal)
         );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }
@@ -387,14 +384,12 @@ public class LoadBackgroundServiceTests
                 null,
                 Arg.Any<CancellationToken>()
             );
-        Assert.Contains(
-            _log.Entries,
-            entry =>
-                entry.Level == LogLevel.Warning
-                && entry.Message.Contains(
-                    "check found differences: 2 not loaded, 0 in another state, 0 invalid with a case",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(_log.Entries, entry =>
+            entry.Level == LogLevel.Warning
+            && entry.Message.Contains(
+                "check found differences: 2 not loaded, 0 in another state, 0 invalid with a case",
+                StringComparison.Ordinal
+            )
         );
         await service.StopAsync(TestContext.Current.CancellationToken);
     }

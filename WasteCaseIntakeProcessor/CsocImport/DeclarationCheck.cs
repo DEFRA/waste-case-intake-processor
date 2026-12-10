@@ -29,8 +29,8 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
 
     public async Task<StagingCheck> Check(string runId, ExtractCounts counts, CancellationToken cancellationToken)
     {
-        var total =
-            counts.TotalAtEnd ?? throw new InvalidOperationException("The check needs a complete read's total.");
+        var total = counts.TotalAtEnd
+            ?? throw new InvalidOperationException("The check needs a complete read's total.");
         var tallies = counts.Tallies ?? new Dictionary<string, IReadOnlyDictionary<string, int>>();
         var rows = new List<StagingCheckRow> { StagingCheckRow.Of("total", "all", total, counts.Fetched) };
 
@@ -173,8 +173,7 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
         var invalid = tallies.GetValueOrDefault(DeclarationTallies.InvalidStatus) ?? new Dictionary<string, int>();
         foreach (var status in Enum.GetNames<ComplianceDeclarationStatus>())
         {
-            var state =
-                CsocCaseIntakeMapper.ImportState(status)
+            var state = CsocCaseIntakeMapper.ImportState(status)
                 ?? throw new InvalidOperationException($"No Case Management state for status {status}.");
             yield return StagingCheckRow.Of(
                 "state",

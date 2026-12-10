@@ -39,8 +39,7 @@ public sealed class CaseManagementClient(
 
         using var response = await SendAsync(message, cancellationToken);
 
-        var body =
-            await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
+        var body = await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
             ?? throw new JsonException("Case response is missing.");
 
         var replay =
@@ -74,8 +73,7 @@ public sealed class CaseManagementClient(
         message.Headers.TryAddWithoutValidation(UserNationHeader, nation);
 
         using var response = await SendAsync(message, cancellationToken);
-        var body =
-            await response.Content.ReadFromJsonAsync<CaseListWire>(JsonOptions, cancellationToken)
+        var body = await response.Content.ReadFromJsonAsync<CaseListWire>(JsonOptions, cancellationToken)
             ?? throw new JsonException("Case list response is missing.");
         return body.TotalCount;
     }

@@ -284,18 +284,14 @@ public class IntakeEventConsumerTests
         await processor
             .Received(1)
             .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>());
-        Assert.Contains(
-            logCapture.Entries,
-            e =>
-                e.Level == LogLevel.Warning
-                && e.Message.Contains("Failed to delete message", StringComparison.Ordinal)
-                && e.Exception is not null
+        Assert.Contains(logCapture.Entries, e =>
+            e.Level == LogLevel.Warning
+            && e.Message.Contains("Failed to delete message", StringComparison.Ordinal)
+            && e.Exception is not null
         );
-        Assert.DoesNotContain(
-            logCapture.Entries,
-            e =>
-                e.Level == LogLevel.Information
-                && e.Message.Contains("Consumed intake analytics event", StringComparison.Ordinal)
+        Assert.DoesNotContain(logCapture.Entries, e =>
+            e.Level == LogLevel.Information
+            && e.Message.Contains("Consumed intake analytics event", StringComparison.Ordinal)
         );
     }
 

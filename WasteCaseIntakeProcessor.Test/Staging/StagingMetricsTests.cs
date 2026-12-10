@@ -60,9 +60,8 @@ public class StagingMetricsTests
         );
 
         Assert.All(measurements, measurement => Assert.Equal("StagingCases", measurement.Instrument));
-        Assert.All(
-            measurements,
-            measurement => Assert.Equal(["CaseType", "Result", "State"], measurement.Tags.Keys.Order())
+        Assert.All(measurements, measurement =>
+            Assert.Equal(["CaseType", "Result", "State"], measurement.Tags.Keys.Order())
         );
         Assert.Equal(
             [

@@ -40,8 +40,8 @@ public static class CsocCaseIntakeMapper
 
     public static CaseIntakeRequest Map(ComplianceDeclaration declaration)
     {
-        var organisation =
-            declaration.Organisation ?? throw new IntakeEventProcessingException("invalid-declaration-payload");
+        var organisation = declaration.Organisation
+            ?? throw new IntakeEventProcessingException("invalid-declaration-payload");
 
         if (organisation.Id is not { } organisationId)
         {

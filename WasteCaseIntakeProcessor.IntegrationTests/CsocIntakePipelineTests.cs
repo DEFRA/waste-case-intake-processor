@@ -87,21 +87,20 @@ public sealed class CsocIntakePipelineTests
             }
         );
 
-    private static string BuildSubmissionCreatedBody(string eventId, Guid organisationId) =>
-        $$"""
-            {
-              "eventId": "{{eventId}}",
-              "entity": "compliance_declaration",
-              "entityId": "{{DeclarationEntityId}}",
-              "eventType": "submission.created",
-              "schemaVersion": "compliance_declaration_v1.3",
-              "version": 1,
-              "correlationId": "integration-pipeline",
-              "after": {
-                "organisation": { "id": "{{organisationId:D}}" }
-              }
-            }
-            """;
+    private static string BuildSubmissionCreatedBody(string eventId, Guid organisationId) => $$"""
+        {
+          "eventId": "{{eventId}}",
+          "entity": "compliance_declaration",
+          "entityId": "{{DeclarationEntityId}}",
+          "eventType": "submission.created",
+          "schemaVersion": "compliance_declaration_v1.3",
+          "version": 1,
+          "correlationId": "integration-pipeline",
+          "after": {
+            "organisation": { "id": "{{organisationId:D}}" }
+          }
+        }
+        """;
 
     private static async Task WaitForEmptyQueueAsync(AmazonSQSClient sqs, CancellationToken cancellationToken)
     {
