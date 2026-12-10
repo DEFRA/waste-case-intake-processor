@@ -13,7 +13,7 @@ then
 	dotnet tool install --global dotnet-outdated-tool
 fi
 
-dotnet outdated --version-lock Major --upgrade
+dotnet outdated --upgrade # --version-lock Major
 
 if git diff --quiet Directory.Packages.props; then
   echo "No package updates available, nothing to do"
