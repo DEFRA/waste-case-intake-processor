@@ -190,6 +190,11 @@ public static class CsocCaseIntakeMapper
             ["obligationYear"] = new(obligationYear.ToString(CultureInfo.InvariantCulture), "number"),
         };
 
+        if (!string.IsNullOrWhiteSpace(organisation.ReferenceNumber))
+        {
+            display["organisationReference"] = new(organisation.ReferenceNumber, "string");
+        }
+
         if (declaration.ObligationCoveragePercentage is { } percentage)
         {
             display["percentageMet"] = new(percentage.ToString(CultureInfo.InvariantCulture), "number");
