@@ -120,7 +120,7 @@ public class DeclarationCaseTests
     }
 
     [Fact]
-    public void For_accepted_then_cancelled_without_a_complete_acceptance_stages_one_invalid_csoc_case()
+    public void For_accepted_then_cancelled_without_a_complete_acceptance_still_stages_both_cases()
     {
         var declaration = Declaration("Cancelled") with
         {
@@ -131,11 +131,39 @@ public class DeclarationCaseTests
             ],
         };
 
+        var staged = DeclarationCase.For(declaration, RunId);
+
+        Assert.Equal(2, staged.Count);
+        Assert.All(staged, row => Assert.Equal(StagedCaseStatus.Pending, row.Status));
+        Assert.Equal("Accepted before this case was imported.", staged[0].DecisionNote);
+        Assert.False(staged[0].Request!.Contains("closedAt"));
+        Assert.Equal(
+            "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
+            staged[1].DecisionNote
+        );
+    }
+
+    [Theory]
+    [InlineData("Accepted", "ACCEPTED")]
+    [InlineData("Cancelled", "CANCELLED")]
+    public void For_a_closed_declaration_without_an_audit_entry_stages_a_pending_case_without_a_note_or_who_closed_it(
+        string status,
+        string state
+    )
+    {
+        var declaration = Declaration(status) with
+        {
+            Audit = [Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test")],
+        };
+
         var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
 
-        Assert.Equal(CsocCaseIntakeMapper.CaseType, staged.CaseType);
-        Assert.Equal(StagedCaseStatus.Invalid, staged.Status);
-        Assert.Equal("incomplete-decision-audit", staged.InvalidReason);
+        Assert.Equal(StagedCaseStatus.Pending, staged.Status);
+        Assert.Equal(state, staged.State);
+        Assert.Null(staged.DecisionNote);
+        Assert.False(staged.Request!.Contains("closedById"));
+        Assert.False(staged.Request.Contains("closedByName"));
+        Assert.False(staged.Request.Contains("closedAt"));
     }
 
     [Fact]
@@ -196,14 +224,6 @@ public class DeclarationCaseTests
             Declaration("Accepted") with
             {
                 Organisation = Organisation() with { RegistrationType = "Other" },
-            }
-        },
-        { "missing-decision-audit", Declaration("Accepted") with { Audit = [] } },
-        {
-            "incomplete-decision-audit",
-            Declaration("Accepted") with
-            {
-                Audit = [new DeclarationAuditEntry(Action: "Accepted")],
             }
         },
         {

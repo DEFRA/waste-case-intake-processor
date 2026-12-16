@@ -109,31 +109,52 @@ public class DecisionNoteTests
     [Theory]
     [InlineData("Accepted")]
     [InlineData("Cancelled")]
-    public void For_without_an_audit_entry_for_the_status_throws_missing_decision_audit(string status)
+    public void For_without_an_audit_entry_for_the_status_has_no_note(string status)
     {
-        AssertReason("missing-decision-audit", Declaration(status, s_submitted));
-        AssertReason("missing-decision-audit", new ComplianceDeclaration(Id: "id", Version: 1, Status: status));
+        Assert.Null(DecisionNote.For(Declaration(status, s_submitted)));
+        Assert.Null(DecisionNote.For(new ComplianceDeclaration(Id: "id", Version: 1, Status: status)));
     }
 
     [Fact]
-    public void For_when_the_audit_entry_has_no_email_or_no_timestamp_throws_incomplete_decision_audit()
+    public void For_when_the_audit_entry_has_no_email_or_no_timestamp_leaves_that_part_out()
     {
-        AssertReason(
-            "incomplete-decision-audit",
-            Declaration(
-                "Accepted",
-                new DeclarationAuditEntry(Action: "Accepted", Timestamp: Time("2026-02-10T14:30:00Z"))
+        Assert.Equal(
+            "Accepted on 2026-02-10T14:30:00Z before this case was imported.",
+            DecisionNote.For(
+                Declaration(
+                    "Accepted",
+                    new DeclarationAuditEntry(Action: "Accepted", Timestamp: Time("2026-02-10T14:30:00Z"))
+                )
             )
         );
-        AssertReason(
-            "incomplete-decision-audit",
-            Declaration("Accepted", Entry("Accepted", "2026-02-10T14:30:00Z", " "))
+        Assert.Equal(
+            "Accepted on 2026-02-10T14:30:00Z before this case was imported.",
+            DecisionNote.For(Declaration("Accepted", Entry("Accepted", "2026-02-10T14:30:00Z", " ")))
         );
-        AssertReason(
-            "incomplete-decision-audit",
-            Declaration(
-                "Accepted",
-                new DeclarationAuditEntry(Action: "Accepted", User: new DeclarationUser(Email: "regulator@ea.test"))
+        Assert.Equal(
+            "Accepted by regulator@ea.test before this case was imported.",
+            DecisionNote.For(
+                Declaration(
+                    "Accepted",
+                    new DeclarationAuditEntry(Action: "Accepted", User: new DeclarationUser(Email: "regulator@ea.test"))
+                )
+            )
+        );
+        Assert.Equal(
+            "Accepted before this case was imported.",
+            DecisionNote.For(Declaration("Accepted", new DeclarationAuditEntry(Action: "Accepted")))
+        );
+        Assert.Equal(
+            "Cancelled on 2026-02-11T09:00:00Z before this case was imported. Reason: Submitted in error",
+            DecisionNote.For(
+                Declaration(
+                    "Cancelled",
+                    new DeclarationAuditEntry(
+                        Action: "Cancelled",
+                        Timestamp: Time("2026-02-11T09:00:00Z"),
+                        Reason: "Submitted in error"
+                    )
+                )
             )
         );
     }

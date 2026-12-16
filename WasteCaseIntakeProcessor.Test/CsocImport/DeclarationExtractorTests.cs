@@ -70,7 +70,7 @@ public class DeclarationExtractorTests
     public async Task Extract_doesnt_tally_a_declaration_accepted_then_cancelled_that_cant_become_its_cases()
     {
         var incomplete = CancelledAfterAcceptance("aaa", 5)
-            .Replace("\"user\": { \"email\": \"first@ea.test\" }", "\"user\": {}", StringComparison.Ordinal);
+            .Replace("\"reason\": \"Paid twice\"", "\"reason\": null", StringComparison.Ordinal);
         Respond(Declarations.Of(total: 1, page: 1, incomplete));
 
         var counts = await Extract();
