@@ -85,13 +85,14 @@ public static class CsocCaseIntakeMapper
             throw new IntakeEventProcessingException("missing-created");
         }
 
-        return Map(declaration) with
-        {
-            InitialState = state,
-            CreatedAt = created,
-            Source = ImportSource,
-        };
+        var request = Map(declaration) with { InitialState = state, CreatedAt = created, Source = ImportSource };
+
+        return ClosedBy(request, declaration, declaration.Status);
     }
+
+    /// <summary>The declaration's last audit entry for the status (the one that records that decision), or null.</summary>
+    public static DeclarationAuditEntry? LastAuditEntry(ComplianceDeclaration declaration, string status) =>
+        declaration.Audit?.LastOrDefault(entry => string.Equals(entry.Action, status, StringComparison.Ordinal));
 
     /// <summary>
     /// The case types the CSoC import stages: <see cref="CaseType"/>, <see cref="CancelledAfterAcceptanceCaseType"/>.
@@ -114,25 +115,46 @@ public static class CsocCaseIntakeMapper
 
     /// <summary>
     /// The two requests that import a declaration cancelled after it was accepted: an accepted <see cref="CaseType"/>
-    /// case, and a cancelled <see cref="CancelledAfterAcceptanceCaseType"/> case, both as <see cref="MapForImport"/>
-    /// otherwise maps it.
+    /// case closed by the acceptance, and a cancelled <see cref="CancelledAfterAcceptanceCaseType"/> case closed by
+    /// the cancellation, both as <see cref="MapForImport"/> otherwise maps it.
     /// </summary>
     public static (CaseIntakeRequest Accepted, CaseIntakeRequest Cancelled) MapCancelledAfterAcceptanceForImport(
         ComplianceDeclaration declaration
     )
     {
         var cancelled = MapForImport(declaration);
+        var accepted = cancelled with { InitialState = StatusToState[AcceptedStatus] };
 
         return (
-            cancelled with
-            {
-                InitialState = StatusToState[AcceptedStatus],
-            },
+            ClosedBy(accepted, declaration, AcceptedStatus),
             cancelled with
             {
                 CaseType = CancelledAfterAcceptanceCaseType,
             }
         );
+    }
+
+    // A case that starts closed by this status gets who closed it and when, from the last audit entry for it; a
+    // missing user id or name is left out.
+    private static CaseIntakeRequest ClosedBy(
+        CaseIntakeRequest request,
+        ComplianceDeclaration declaration,
+        string status
+    )
+    {
+        if (string.Equals(status, SubmittedStatus, StringComparison.Ordinal))
+        {
+            return request;
+        }
+
+        var entry = LastAuditEntry(declaration, status);
+
+        return request with
+        {
+            ClosedById = string.IsNullOrWhiteSpace(entry?.User?.Id) ? null : entry.User.Id,
+            ClosedByName = string.IsNullOrWhiteSpace(entry?.User?.Name) ? null : entry.User.Name,
+            ClosedAt = entry?.Timestamp,
+        };
     }
 
     public static string MapNation(string? regulator)

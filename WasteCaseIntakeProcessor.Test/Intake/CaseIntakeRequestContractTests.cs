@@ -42,6 +42,9 @@ public class CaseIntakeRequestContractTests
 
         Assert.False(root.TryGetProperty("initialState", out _));
         Assert.False(root.TryGetProperty("createdAt", out _));
+        Assert.False(root.TryGetProperty("closedById", out _));
+        Assert.False(root.TryGetProperty("closedByName", out _));
+        Assert.False(root.TryGetProperty("closedAt", out _));
         AssertRequiredFields(root);
     }
 
@@ -59,7 +62,15 @@ public class CaseIntakeRequestContractTests
                 RegistrationType: "DirectProducer",
                 Regulator: "Environment Agency",
                 Name: "Acme Packaging Ltd"
-            )
+            ),
+            Audit:
+            [
+                new DeclarationAuditEntry(
+                    Action: "Accepted",
+                    Timestamp: new DateTimeOffset(2026, 2, 10, 14, 30, 0, TimeSpan.Zero),
+                    User: new DeclarationUser(Id: "regulator-1", Name: "Sam Patel")
+                ),
+            ]
         );
 
         var intake = CsocCaseIntakeMapper.MapForImport(declaration);
@@ -68,6 +79,9 @@ public class CaseIntakeRequestContractTests
 
         Assert.Equal("ACCEPTED", root.GetProperty("initialState").GetString());
         Assert.Equal("2025-11-03T09:15:00+01:00", root.GetProperty("createdAt").GetString());
+        Assert.Equal("regulator-1", root.GetProperty("closedById").GetString());
+        Assert.Equal("Sam Patel", root.GetProperty("closedByName").GetString());
+        Assert.Equal("2026-02-10T14:30:00+00:00", root.GetProperty("closedAt").GetString());
         Assert.Equal(CsocCaseIntakeMapper.ImportSource, root.GetProperty("source").GetString());
         Assert.Equal("csoc.case.concluded", root.GetProperty("completionEvent").GetProperty("eventType").GetString());
         AssertRequiredFields(root);
