@@ -59,8 +59,6 @@ public static class DecisionNote
 
     // The last audit entry for the declaration's status.
     private static DeclarationAuditEntry DecisionEntry(ComplianceDeclaration declaration) =>
-        declaration.Audit?.LastOrDefault(entry =>
-            string.Equals(entry.Action, declaration.Status, StringComparison.Ordinal)
-        )
+        CsocCaseIntakeMapper.LastAuditEntry(declaration, declaration.Status!)
         ?? throw new IntakeEventProcessingException("missing-decision-audit");
 }

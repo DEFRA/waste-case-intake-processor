@@ -278,6 +278,85 @@ public class CsocCaseIntakeMapperTests
         });
     }
 
+    [Theory]
+    [InlineData("Accepted")]
+    [InlineData("Cancelled")]
+    public void MapForImport_records_who_closed_the_case_from_the_last_audit_entry_for_its_status(string status)
+    {
+        var declaration = ImportDeclaration(status) with
+        {
+            Audit =
+            [
+                AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer"),
+                AuditEntry(status, "2026-01-05T10:00:00Z", "regulator-1", "Robin Earlier"),
+                AuditEntry(status, "2026-02-10T14:30:00Z", "regulator-2", "Sam Patel"),
+            ],
+        };
+
+        var intake = CsocCaseIntakeMapper.MapForImport(declaration);
+
+        Assert.Equal("regulator-2", intake.ClosedById);
+        Assert.Equal("Sam Patel", intake.ClosedByName);
+        Assert.Equal(Time("2026-02-10T14:30:00Z"), intake.ClosedAt);
+    }
+
+    [Fact]
+    public void MapForImport_leaves_the_closure_details_out_for_a_submitted_case()
+    {
+        var declaration = ImportDeclaration("Submitted") with
+        {
+            Audit = [AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer")],
+        };
+
+        var intake = CsocCaseIntakeMapper.MapForImport(declaration);
+
+        Assert.Null(intake.ClosedById);
+        Assert.Null(intake.ClosedByName);
+        Assert.Null(intake.ClosedAt);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public void MapForImport_leaves_out_a_missing_user_id_or_name(string? missing)
+    {
+        var declaration = ImportDeclaration("Accepted") with
+        {
+            Audit = [AuditEntry("Accepted", "2026-02-10T14:30:00Z", missing, missing)],
+        };
+
+        var intake = CsocCaseIntakeMapper.MapForImport(declaration);
+
+        Assert.Null(intake.ClosedById);
+        Assert.Null(intake.ClosedByName);
+        Assert.Equal(Time("2026-02-10T14:30:00Z"), intake.ClosedAt);
+    }
+
+    [Fact]
+    public void MapCancelledAfterAcceptanceForImport_closes_each_case_with_its_own_decision()
+    {
+        var declaration = ImportDeclaration("Cancelled") with
+        {
+            Audit =
+            [
+                AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer"),
+                AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel"),
+                AuditEntry("Cancelled", "2026-03-02T08:00:00Z", "regulator-2", "Alex Jones"),
+            ],
+        };
+
+        var (accepted, cancelled) = CsocCaseIntakeMapper.MapCancelledAfterAcceptanceForImport(declaration);
+
+        Assert.Equal(
+            ("regulator-1", "Sam Patel", Time("2026-02-10T14:30:00Z")),
+            (accepted.ClosedById, accepted.ClosedByName, accepted.ClosedAt)
+        );
+        Assert.Equal(
+            ("regulator-2", "Alex Jones", Time("2026-03-02T08:00:00Z")),
+            (cancelled.ClosedById, cancelled.ClosedByName, cancelled.ClosedAt)
+        );
+    }
+
     [Fact]
     public void ImportCaseTypes_are_csoc_and_cancelled_after_acceptance()
     {
@@ -287,10 +366,18 @@ public class CsocCaseIntakeMapperTests
     [Fact]
     public void Map_for_live_intake_sets_no_bulk_load_fields()
     {
-        var intake = CsocCaseIntakeMapper.Map(ImportDeclaration("Submitted"));
+        var declaration = ImportDeclaration("Accepted") with
+        {
+            Audit = [AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel")],
+        };
+
+        var intake = CsocCaseIntakeMapper.Map(declaration);
 
         Assert.Null(intake.InitialState);
         Assert.Null(intake.CreatedAt);
+        Assert.Null(intake.ClosedById);
+        Assert.Null(intake.ClosedByName);
+        Assert.Null(intake.ClosedAt);
         Assert.Equal(CsocCaseIntakeMapper.IntakeSource, intake.Source);
     }
 
@@ -336,4 +423,9 @@ public class CsocCaseIntakeMapperTests
                 ReferenceNumber: "100123"
             )
         );
+
+    private static DeclarationAuditEntry AuditEntry(string action, string timestamp, string? userId, string? name) =>
+        new(Action: action, Timestamp: Time(timestamp), User: new DeclarationUser(Id: userId, Name: name));
+
+    private static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
 }

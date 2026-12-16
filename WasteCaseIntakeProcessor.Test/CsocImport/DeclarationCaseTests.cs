@@ -51,6 +51,29 @@ public class DeclarationCaseTests
         Assert.Equal(state, staged.Request["initialState"].AsString);
         Assert.Equal("2025-11-03T09:15:00+00:00", staged.Request["createdAt"].AsString);
         Assert.Equal(CsocCaseIntakeMapper.ImportSource, staged.Request["source"].AsString);
+        Assert.Equal(state != "SUBMITTED", staged.Request.Contains("closedAt"));
+    }
+
+    [Fact]
+    public void For_a_closed_declaration_stages_the_request_with_who_closed_it()
+    {
+        var declaration = Declaration("Accepted") with
+        {
+            Audit =
+            [
+                new DeclarationAuditEntry(
+                    Action: "Accepted",
+                    Timestamp: Time("2026-02-10T14:30:00Z"),
+                    User: new DeclarationUser(Id: "regulator-1", Email: "regulator@ea.test", Name: "Sam Patel")
+                ),
+            ],
+        };
+
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
+
+        Assert.Equal("regulator-1", staged.Request!["closedById"].AsString);
+        Assert.Equal("Sam Patel", staged.Request["closedByName"].AsString);
+        Assert.Equal("2026-02-10T14:30:00+00:00", staged.Request["closedAt"].AsString);
     }
 
     [Fact]
@@ -92,6 +115,8 @@ public class DeclarationCaseTests
             Assert.Equal(row.State, row.Request["initialState"].AsString);
             Assert.Equal("2025-11-03T09:15:00+00:00", row.Request["createdAt"].AsString);
         });
+        Assert.Equal("2026-02-10T14:30:00+00:00", accepted.Request!["closedAt"].AsString);
+        Assert.Equal("2026-03-02T08:00:00+00:00", cancelled.Request!["closedAt"].AsString);
     }
 
     [Fact]
