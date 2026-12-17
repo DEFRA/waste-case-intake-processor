@@ -11,7 +11,40 @@ updates:
       time: '10:30'
       timezone: 'Europe/London'
 
+    # A package goes into the first group it matches, so keep the specific groups
+    # first and the catch-all `nuget` group last.
     groups:
+      aspnetcore:
+        applies-to: version-updates
+        patterns:
+          - 'Microsoft.AspNetCore.*'
+          - 'Microsoft.Extensions.*'
+      aws:
+        applies-to: version-updates
+        patterns:
+          - 'AWSSDK.*'
+          - 'Amazon.*'
+      mongodb:
+        applies-to: version-updates
+        patterns:
+          - 'MongoDB.*'
+      logging:
+        applies-to: version-updates
+        patterns:
+          - 'Serilog*'
+          - 'Elastic.*'
+      testing:
+        applies-to: version-updates
+        patterns:
+          - 'Microsoft.NET.Test.Sdk'
+          - 'NSubstitute'
+          - 'xunit*'
+          - 'EphemeralMongo'
+      code-quality:
+        applies-to: version-updates
+        patterns:
+          - 'SonarAnalyzer.CSharp'
+          - 'csharpier'
       nuget:
         applies-to: version-updates
         patterns:
