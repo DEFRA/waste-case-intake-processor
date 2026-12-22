@@ -46,7 +46,7 @@ public class DeclarationCaseTests
         Assert.Equal(StagedCaseStatus.Pending, staged.Status);
         Assert.Null(staged.InvalidReason);
         Assert.Equal(state, staged.State);
-        Assert.Equal(note, staged.DecisionNote);
+        Assert.Equal(note is null ? [] : [note], staged.DecisionNotes);
         Assert.NotNull(staged.Request);
         Assert.Equal(state, staged.Request["initialState"].AsString);
         Assert.Equal("2025-11-03T09:15:00+00:00", staged.Request["createdAt"].AsString);
@@ -97,13 +97,13 @@ public class DeclarationCaseTests
         Assert.Equal("ACCEPTED", accepted.State);
         Assert.Equal(
             "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.",
-            accepted.DecisionNote
+            Assert.Single(accepted.DecisionNotes)
         );
         Assert.Equal(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, cancelled.CaseType);
         Assert.Equal("CANCELLED", cancelled.State);
         Assert.Equal(
             "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
-            cancelled.DecisionNote
+            Assert.Single(cancelled.DecisionNotes)
         );
         Assert.All(staged, row =>
         {
@@ -236,7 +236,7 @@ public class DeclarationCaseTests
         Assert.Equal(reason, staged.InvalidReason);
         Assert.Null(staged.State);
         Assert.Null(staged.Request);
-        Assert.Null(staged.DecisionNote);
+        Assert.Empty(staged.DecisionNotes);
         Assert.Equal(declaration.Id, staged.SourceSystemId);
         Assert.Equal(declaration.Version, staged.SourceVersion);
         Assert.Equal(RunId, staged.RunId);

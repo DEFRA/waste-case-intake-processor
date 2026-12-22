@@ -42,8 +42,8 @@ public class DeclarationExtractorTests
             [("aaa", 3, "ACCEPTED"), ("bbb", 1, "SUBMITTED")],
             writes.Select(write => (write.SourceSystemId, write.SourceVersion, write.State))
         );
-        Assert.NotNull(writes[0].DecisionNote);
-        Assert.Null(writes[1].DecisionNote);
+        Assert.Single(writes[0].DecisionNotes);
+        Assert.Empty(writes[1].DecisionNotes);
     }
 
     [Fact]

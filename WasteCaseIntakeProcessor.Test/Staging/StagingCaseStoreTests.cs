@@ -35,8 +35,8 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
         Assert.Equal("ACCEPTED", document["state"].AsString);
         Assert.Equal(Request("ACCEPTED"), document["request"].AsBsonDocument);
         Assert.Equal(
-            "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.",
-            document["decisionNote"].AsString
+            new BsonArray { "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported." },
+            document["decisionNotes"].AsBsonArray
         );
         Assert.Equal("run-1", document["lastSeenRunId"].AsString);
     }
@@ -96,13 +96,13 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             },
             first with
             {
-                DecisionNote = "Accepted by c@d.test on 2026-02-11T09:00:00Z before this case was imported.",
+                DecisionNotes = ["Accepted by c@d.test on 2026-02-11T09:00:00Z before this case was imported."],
             },
             first with
             {
                 State = "SUBMITTED",
                 Request = Request("SUBMITTED"),
-                DecisionNote = null,
+                DecisionNotes = [],
             },
             Invalid(version: 1, runId: "run-1", reason: "missing-created"),
             Invalid(version: 1, runId: "run-1", reason: "unknown-regulator"),
@@ -115,6 +115,28 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
         }
 
         Assert.Equal("unknown-regulator", Assert.Single(await RawDocuments())["invalidReason"].AsString);
+    }
+
+    [Fact]
+    public async Task Upsert_stores_and_compares_the_notes_in_order()
+    {
+        var store = CreateStore();
+        string[] notes =
+        [
+            "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.",
+            "Cancelled by c@d.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
+        ];
+        var first = Pending(version: 1, runId: "run-1") with { DecisionNotes = notes };
+
+        var inserted = await store.Upsert(first, Token);
+        var same = await store.Upsert(first with { DecisionNotes = [notes[0], notes[1]] }, Token);
+        var reordered = await store.Upsert(first with { DecisionNotes = [notes[1], notes[0]] }, Token);
+
+        Assert.Equal(StagingUpsertOutcome.Inserted, inserted);
+        Assert.Equal(StagingUpsertOutcome.Unchanged, same);
+        Assert.Equal(StagingUpsertOutcome.Updated, reordered);
+        Assert.Equal(new BsonArray { notes[1], notes[0] }, Assert.Single(await RawDocuments())["decisionNotes"]);
+        Assert.Equal([notes[1], notes[0]], Assert.Single(await store.ToLoad([CaseType], "run-1", Token)).DecisionNotes);
     }
 
     [Fact]
@@ -133,7 +155,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
         Assert.Equal("missing-created", invalidDocument["invalidReason"].AsString);
         Assert.Equal(BsonNull.Value, invalidDocument["state"]);
         Assert.Equal(BsonNull.Value, invalidDocument["request"]);
-        Assert.Equal(BsonNull.Value, invalidDocument["decisionNote"]);
+        Assert.Equal(new BsonArray(), invalidDocument["decisionNotes"]);
 
         Assert.Equal(StagingUpsertOutcome.Updated, pending);
         Assert.Equal("Pending", pendingDocument["status"].AsString);
@@ -246,7 +268,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             Assert.Equal(StagedCase.DeletedInSourceReason, documents[gone]["invalidReason"].AsString);
             Assert.Equal(BsonNull.Value, documents[gone]["state"]);
             Assert.Equal(BsonNull.Value, documents[gone]["request"]);
-            Assert.Equal(BsonNull.Value, documents[gone]["decisionNote"]);
+            Assert.Equal(new BsonArray(), documents[gone]["decisionNotes"]);
         }
         Assert.Equal("deleted-in-source", StagedCase.DeletedInSourceReason);
         Assert.Equal("Pending", documents["seen"]["status"].AsString);
@@ -750,7 +772,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             InvalidReason: null,
             State: "ACCEPTED",
             Request: Request("ACCEPTED"),
-            DecisionNote: "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.",
+            DecisionNotes: ["Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported."],
             RunId: runId
         );
 
@@ -762,7 +784,7 @@ public class StagingCaseStoreTests(MongoIntegrationFixture mongo) : IClassFixtur
             InvalidReason: reason,
             State: null,
             Request: null,
-            DecisionNote: null,
+            DecisionNotes: [],
             RunId: runId
         );
 

@@ -137,7 +137,7 @@ public sealed class LoadBackgroundService(
             AlreadyExists = counts.AlreadyExists + (load.Outcome.Status == StagedCaseStatus.AlreadyExists ? 1 : 0),
             StateMismatch = counts.StateMismatch + (load.Outcome.Status == StagedCaseStatus.StateMismatch ? 1 : 0),
             Failed = counts.Failed + (load.Outcome.Status == StagedCaseStatus.Failed ? 1 : 0),
-            NotesAdded = counts.NotesAdded + (load.NoteAddedNow ? 1 : 0),
+            NotesAdded = counts.NotesAdded + load.NotesAdded,
         };
 
     /// <summary>Records the outcome. True if it was recorded; a failure to record is logged, not thrown.</summary>

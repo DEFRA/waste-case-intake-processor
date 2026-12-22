@@ -14,6 +14,8 @@ namespace WasteCaseIntakeProcessor.Test.Load;
 public class StagedCaseLoaderTests
 {
     private const string Note = "Accepted by a@b.test on 2026-02-10T14:30:00Z before this case was imported.";
+    private const string SecondNote =
+        "Cancelled by c@d.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice";
 
     private static readonly JsonSerializerOptions s_json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -60,7 +62,7 @@ public class StagedCaseLoaderTests
             new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "SUBMITTED", NoteAdded: false, LoadError: null),
             load.Outcome
         );
-        Assert.False(load.NoteAddedNow);
+        Assert.Equal(0, load.NotesAdded);
         await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
     }
 
@@ -83,7 +85,7 @@ public class StagedCaseLoaderTests
             new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "ACCEPTED", NoteAdded: true, LoadError: null),
             load.Outcome
         );
-        Assert.True(load.NoteAddedNow);
+        Assert.Equal(1, load.NotesAdded);
     }
 
     [Fact]
@@ -115,7 +117,7 @@ public class StagedCaseLoaderTests
             .AddNoteAsync("case-1", Note, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>());
         Assert.Equal(StagedCaseStatus.AlreadyExists, load.Outcome.Status);
         Assert.True(load.Outcome.NoteAdded);
-        Assert.True(load.NoteAddedNow);
+        Assert.Equal(1, load.NotesAdded);
     }
 
     [Fact]
@@ -128,7 +130,7 @@ public class StagedCaseLoaderTests
         await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
         Assert.Equal(StagedCaseStatus.AlreadyExists, load.Outcome.Status);
         Assert.True(load.Outcome.NoteAdded);
-        Assert.False(load.NoteAddedNow);
+        Assert.Equal(0, load.NotesAdded);
     }
 
     [Fact]
@@ -141,7 +143,7 @@ public class StagedCaseLoaderTests
 
         await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
         Assert.True(load.Outcome.NoteAdded);
-        Assert.False(load.NoteAddedNow);
+        Assert.Equal(0, load.NotesAdded);
     }
 
     [Fact]
@@ -154,7 +156,7 @@ public class StagedCaseLoaderTests
         await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
         Assert.Equal(StagedCaseStatus.AlreadyExists, load.Outcome.Status);
         Assert.True(load.Outcome.NoteAdded);
-        Assert.False(load.NoteAddedNow);
+        Assert.Equal(0, load.NotesAdded);
     }
 
     [Fact]
@@ -298,7 +300,106 @@ public class StagedCaseLoaderTests
             ),
             load.Outcome
         );
-        Assert.False(load.NoteAddedNow);
+        Assert.Equal(0, load.NotesAdded);
+    }
+
+    [Fact]
+    public async Task Load_adds_every_note_in_order()
+    {
+        CreateReturns(Result("CANCELLED", replay: false, Created("CANCELLED")));
+
+        var load = await Loader().Load(s_import, StagedWithNotes("CANCELLED", Note, SecondNote), Token);
+
+        Received.InOrder(() =>
+        {
+            _client.AddNoteAsync("case-1", Note, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>());
+            _client.AddNoteAsync("case-1", SecondNote, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>());
+        });
+        await _client.ReceivedWithAnyArgs(2).AddNoteAsync(default!, default!, default!, Token);
+        Assert.Equal(
+            new StagedCaseOutcome(StagedCaseStatus.Created, "case-1", "CANCELLED", NoteAdded: true, LoadError: null),
+            load.Outcome
+        );
+        Assert.Equal(2, load.NotesAdded);
+    }
+
+    [Fact]
+    public async Task Load_when_the_case_already_has_every_note_adds_none()
+    {
+        CreateReturns(Result("CANCELLED", replay: true, NoteEntry(SecondNote), NoteEntry(Note), Created("CANCELLED")));
+
+        var load = await Loader().Load(s_import, StagedWithNotes("CANCELLED", Note, SecondNote), Token);
+
+        await _client.DidNotReceiveWithAnyArgs().AddNoteAsync(default!, default!, default!, Token);
+        Assert.Equal(
+            new StagedCaseOutcome(
+                StagedCaseStatus.AlreadyExists,
+                "case-1",
+                "CANCELLED",
+                NoteAdded: true,
+                LoadError: null
+            ),
+            load.Outcome
+        );
+        Assert.Equal(0, load.NotesAdded);
+    }
+
+    [Fact]
+    public async Task Load_when_a_later_note_fails_records_failed_and_the_next_load_adds_only_the_missing_notes()
+    {
+        var staged = StagedWithNotes("CANCELLED", Note, SecondNote);
+        CreateReturns(Result("CANCELLED", replay: false, Created("CANCELLED")));
+        _client
+            .AddNoteAsync("case-1", SecondNote, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new HttpRequestException("Server error", null, HttpStatusCode.BadGateway));
+
+        var first = await Loader().Load(s_import, staged, Token);
+
+        Assert.Equal(
+            new StagedCaseOutcome(
+                StagedCaseStatus.Failed,
+                "case-1",
+                "CANCELLED",
+                NoteAdded: false,
+                LoadError: "note: http-502"
+            ),
+            first.Outcome
+        );
+        Assert.Equal(1, first.NotesAdded);
+
+        _client.ClearReceivedCalls();
+        _client
+            .AddNoteAsync("case-1", SecondNote, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+        CreateReturns(Result("CANCELLED", replay: true, NoteEntry(Note), Created("CANCELLED")));
+
+        var next = await Loader()
+            .Load(
+                s_import,
+                staged with
+                {
+                    Status = StagedCaseStatus.Failed,
+                    CaseId = "case-1",
+                    CaseState = "CANCELLED",
+                },
+                Token
+            );
+
+        await _client
+            .Received(1)
+            .AddNoteAsync("case-1", SecondNote, Arg.Any<CaseManagementActor>(), Arg.Any<CancellationToken>());
+        await _client.ReceivedWithAnyArgs(1).AddNoteAsync(default!, default!, default!, Token);
+        Assert.Equal(
+            new StagedCaseOutcome(
+                StagedCaseStatus.AlreadyExists,
+                "case-1",
+                "CANCELLED",
+                NoteAdded: true,
+                LoadError: null
+            ),
+            next.Outcome
+        );
+        Assert.Equal(1, next.NotesAdded);
     }
 
     [Fact]
@@ -343,6 +444,12 @@ public class StagedCaseLoaderTests
     private static Dictionary<string, string?> Details(params (string Key, string Value)[] details) =>
         details.ToDictionary(detail => detail.Key, detail => (string?)detail.Value, StringComparer.Ordinal);
 
+    private static StagedCase StagedWithNotes(string state, params string[] notes) =>
+        Staged(state, note: null) with
+        {
+            DecisionNotes = notes,
+        };
+
     private static StagedCase Staged(string state, string? note, string nation = "ENGLAND") =>
         new()
         {
@@ -353,7 +460,7 @@ public class StagedCaseLoaderTests
             Status = StagedCaseStatus.Pending,
             State = state,
             Request = Request(state, nation),
-            DecisionNote = note,
+            DecisionNotes = note is null ? [] : [note],
             LastSeenRunId = "extract-1",
         };
 

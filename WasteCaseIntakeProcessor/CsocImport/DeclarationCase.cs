@@ -11,9 +11,9 @@ public static class DeclarationCase
 {
     /// <summary>
     /// The staged cases for the declaration, read by the run: pending, each with Case Management's request exactly as
-    /// the client would send it and the decision note if any. One case, or two for a declaration cancelled after it was
-    /// accepted (an accepted <c>CSoC</c> case and a cancelled case of the new type). If any can't be built, one invalid
-    /// <c>CSoC</c> case with the first reason.
+    /// the client would send it and its decision notes in order. One case, or two for a declaration cancelled after it
+    /// was accepted (an accepted <c>CSoC</c> case and a cancelled case of the new type). If any can't be built, one
+    /// invalid <c>CSoC</c> case with the first reason.
     /// </summary>
     public static IReadOnlyList<StagedCaseWrite> For(ComplianceDeclaration declaration, string runId)
     {
@@ -60,7 +60,7 @@ public static class DeclarationCase
         {
             State = request.InitialState,
             Request = StagedPayload.FromJson(body),
-            DecisionNote = note,
+            DecisionNotes = note is null ? [] : [note],
         };
     }
 
@@ -72,7 +72,7 @@ public static class DeclarationCase
             InvalidReason: null,
             State: null,
             Request: null,
-            DecisionNote: null,
+            DecisionNotes: [],
             RunId: runId
         );
 }

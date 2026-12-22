@@ -148,7 +148,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         );
         Assert.StartsWith(
             "Accepted by regulator@ea.test on ",
-            changed["decisionNote"].AsString,
+            Assert.Single(changed["decisionNotes"].AsBsonArray).AsString,
             StringComparison.Ordinal
         );
     }
@@ -1054,7 +1054,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
                     InvalidReason: "missing-created",
                     State: null,
                     Request: null,
-                    DecisionNote: null,
+                    DecisionNotes: [],
                     RunId: "seed"
                 ),
                 TestContext.Current.CancellationToken
