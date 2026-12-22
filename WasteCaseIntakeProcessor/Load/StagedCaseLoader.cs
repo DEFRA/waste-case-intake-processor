@@ -6,14 +6,15 @@ using WasteCaseIntakeProcessor.Staging;
 
 namespace WasteCaseIntakeProcessor.Load;
 
-/// <summary>What loading one staged case did, and whether it added the decision note.</summary>
-public sealed record StagedCaseLoad(StagedCaseOutcome Outcome, bool NoteAddedNow);
+/// <summary>What loading one staged case did, and how many of its decision notes this load added.</summary>
+public sealed record StagedCaseLoad(StagedCaseOutcome Outcome, int NotesAdded);
 
 public interface IStagedCaseLoader
 {
     /// <summary>
-    /// Sends the staged request to Case Management as it was staged, then adds the decision note if the import created
-    /// the case in its state and the case doesn't have the note yet. Errors become a failed outcome, never an exception.
+    /// Sends the staged request to Case Management as it was staged, then, if the import created the case in its state,
+    /// adds the decision notes in order, skipping any the case already has. Errors become a failed outcome, never an
+    /// exception.
     /// </summary>
     Task<StagedCaseLoad> Load(ImportDefinition import, StagedCase stagedCase, CancellationToken cancellationToken);
 }
@@ -47,32 +48,41 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
 
         // Left as it is: the case changed in Case Management, or its declaration changed after it was loaded.
         if (!string.Equals(created.StateId, stagedCase.State, StringComparison.Ordinal))
-            return Done(StagedCaseStatus.StateMismatch, created, stagedCase.NoteAdded, noteAddedNow: false);
+            return Done(StagedCaseStatus.StateMismatch, created, stagedCase.NoteAdded, notesAdded: 0);
 
         var status = created.IdempotentReplay ? StagedCaseStatus.AlreadyExists : StagedCaseStatus.Created;
-        if (stagedCase.DecisionNote is not { } note || !CreatedByImport(created, import.Source, stagedCase.State))
-            return Done(status, created, noteAdded: false, noteAddedNow: false);
+        if (stagedCase.DecisionNotes.Count == 0 || !CreatedByImport(created, import.Source, stagedCase.State))
+            return Done(status, created, noteAdded: false, notesAdded: 0);
 
-        // Notes can't be made idempotent: a rerun or a crash after the note was added must not add it again.
-        if (stagedCase.NoteAdded || HasNote(created, note))
-            return Done(status, created, noteAdded: true, noteAddedNow: false);
+        if (stagedCase.NoteAdded)
+            return Done(status, created, noteAdded: true, notesAdded: 0);
 
-        try
+        var notesAdded = 0;
+        foreach (var note in stagedCase.DecisionNotes)
         {
-            await caseManagement.AddNoteAsync(
-                created.CaseId,
-                note,
-                new CaseManagementActor(import.NoteAuthor.UserId, import.NoteAuthor.Name, created.Nation),
-                cancellationToken
-            );
-        }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            // Failed, so the next load finds the case again and adds the note.
-            return Failed(created.CaseId, created.StateId, noteAdded: false, exception, prefix: "note: ");
+            // Notes can't be made idempotent: a rerun or a crash after a note was added must not add it again.
+            if (HasNote(created, note))
+                continue;
+
+            try
+            {
+                await caseManagement.AddNoteAsync(
+                    created.CaseId,
+                    note,
+                    new CaseManagementActor(import.NoteAuthor.UserId, import.NoteAuthor.Name, created.Nation),
+                    cancellationToken
+                );
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Failed, so the next load finds the case again and adds the notes still missing.
+                return Failed(created.CaseId, created.StateId, noteAdded: false, exception, notesAdded, "note: ");
+            }
+
+            notesAdded++;
         }
 
-        return Done(status, created, noteAdded: true, noteAddedNow: true);
+        return Done(status, created, noteAdded: true, notesAdded);
     }
 
     // The case's first entry (the timeline is newest first) says the import created it, in the expected state.
@@ -92,19 +102,20 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         StagedCaseStatus status,
         CaseCreationResult created,
         bool noteAdded,
-        bool noteAddedNow
-    ) => new(new StagedCaseOutcome(status, created.CaseId, created.StateId, noteAdded, LoadError: null), noteAddedNow);
+        int notesAdded
+    ) => new(new StagedCaseOutcome(status, created.CaseId, created.StateId, noteAdded, LoadError: null), notesAdded);
 
     private static StagedCaseLoad Failed(
         string? caseId,
         string? caseState,
         bool noteAdded,
         Exception exception,
+        int notesAdded = 0,
         string prefix = ""
     ) =>
         new(
             new StagedCaseOutcome(StagedCaseStatus.Failed, caseId, caseState, noteAdded, prefix + Describe(exception)),
-            NoteAddedNow: false
+            notesAdded
         );
 
     // A reason, never a response body or message, so no personal data reaches the staging row.

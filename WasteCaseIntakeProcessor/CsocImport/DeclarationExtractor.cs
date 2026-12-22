@@ -148,6 +148,7 @@ public sealed class DeclarationExtractor(
             // Every declaration read, like Fetched: the check compares these with Waste Obligations' own totals.
             tallies.Add(declaration);
 
+            // The check expects each valid declaration cancelled after it was accepted in CANCELLED_AFTER_REOPEN.
             var stagedCases = DeclarationCase.For(declaration, runId);
             if (stagedCases.Any(stagedCase => stagedCase.Status == StagedCaseStatus.Invalid))
                 tallies.AddInvalid(declaration);

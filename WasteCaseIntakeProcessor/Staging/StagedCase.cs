@@ -35,8 +35,8 @@ public sealed record StagedCase
     /// <summary>Case Management's <c>POST /cases</c> body, exactly as it would be sent; null when invalid.</summary>
     public BsonDocument? Request { get; init; }
 
-    /// <summary>The note to add once the case is created, if any; null when invalid.</summary>
-    public string? DecisionNote { get; init; }
+    /// <summary>The notes to add once the case is created, in order; empty when none or when invalid.</summary>
+    public IReadOnlyList<string> DecisionNotes { get; init; } = [];
 
     public required string LastSeenRunId { get; init; }
 
@@ -46,7 +46,7 @@ public sealed record StagedCase
     /// <summary>The state Case Management returned for the case.</summary>
     public string? CaseState { get; init; }
 
-    /// <summary>Whether the decision note is on the case; kept when a later extract replaces the case.</summary>
+    /// <summary>Whether all the case's decision notes are on it; kept when a later extract replaces the case.</summary>
     public bool NoteAdded { get; init; }
 
     /// <summary>Why the last load of the case failed.</summary>
@@ -71,7 +71,7 @@ public enum StagedCaseStatus
     /// <summary>Case Management has it in another state; left as it is.</summary>
     StateMismatch,
 
-    /// <summary>The last load couldn't create it or add its note; the next load tries again.</summary>
+    /// <summary>The last load couldn't create it or add all its notes; the next load tries again.</summary>
     Failed,
 }
 
@@ -92,7 +92,7 @@ public sealed record StagedCaseWrite(
     string? InvalidReason,
     string? State,
     BsonDocument? Request,
-    string? DecisionNote,
+    IReadOnlyList<string> DecisionNotes,
     string RunId
 )
 {

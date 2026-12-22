@@ -8,10 +8,13 @@ namespace WasteCaseIntakeProcessor.Intake;
 public static class CsocCaseIntakeMapper
 {
     public const string CaseType = "CSoC";
-    public const string CancelledAfterAcceptanceCaseType = "CSoCCancelledAfterAcceptance";
     public const string IntakeSource = "waste-obligations";
     public const string ImportSource = "csoc-import";
     public const string CompletionEventType = "csoc.case.concluded";
+
+    /// <summary>The state an imported declaration cancelled after it was accepted starts in.</summary>
+    public const string CancelledAfterReopenState = "CANCELLED_AFTER_REOPEN";
+
     private const string SubmittedStatus = "Submitted";
     private const string AcceptedStatus = "Accepted";
     private const string CancelledStatus = "Cancelled";
@@ -64,9 +67,10 @@ public static class CsocCaseIntakeMapper
     }
 
     /// <summary>
-    /// The request that imports an existing declaration: <see cref="Map"/>'s, started in the state of its status, with
-    /// its <c>created</c> kept as the submission time and <see cref="ImportSource"/> as its source, so imported cases
-    /// can be told apart from live intake's.
+    /// The request that imports an existing declaration: <see cref="Map"/>'s, started in the state of its status (in
+    /// <see cref="CancelledAfterReopenState"/> if it was cancelled after it was accepted), with its <c>created</c> kept
+    /// as the submission time and <see cref="ImportSource"/> as its source, so imported cases can be told apart from
+    /// live intake's.
     /// </summary>
     public static CaseIntakeRequest MapForImport(ComplianceDeclaration declaration)
     {
@@ -85,7 +89,12 @@ public static class CsocCaseIntakeMapper
             throw new IntakeEventProcessingException("missing-created");
         }
 
-        var request = Map(declaration) with { InitialState = state, CreatedAt = created, Source = ImportSource };
+        var request = Map(declaration) with
+        {
+            InitialState = IsCancelledAfterAcceptance(declaration) ? CancelledAfterReopenState : state,
+            CreatedAt = created,
+            Source = ImportSource,
+        };
 
         return ClosedBy(request, declaration, declaration.Status);
     }
@@ -94,45 +103,24 @@ public static class CsocCaseIntakeMapper
     public static DeclarationAuditEntry? LastAuditEntry(ComplianceDeclaration declaration, string status) =>
         declaration.Audit?.LastOrDefault(entry => string.Equals(entry.Action, status, StringComparison.Ordinal));
 
-    /// <summary>
-    /// The case types the CSoC import stages: <see cref="CaseType"/>, <see cref="CancelledAfterAcceptanceCaseType"/>.
-    /// </summary>
-    public static IReadOnlyList<string> ImportCaseTypes { get; } = [CaseType, CancelledAfterAcceptanceCaseType];
+    /// <summary>The case types the CSoC import stages: <see cref="CaseType"/>.</summary>
+    public static IReadOnlyList<string> ImportCaseTypes { get; } = [CaseType];
 
     /// <summary>The Case Management states an imported case of each import case type can start in.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyCollection<string>> ImportStatesByCaseType { get; } =
         new Dictionary<string, IReadOnlyCollection<string>>(StringComparer.Ordinal)
         {
-            [CaseType] = [.. StatusToState.Values],
-            [CancelledAfterAcceptanceCaseType] = [StatusToState[CancelledStatus]],
+            [CaseType] = [.. StatusToState.Values, CancelledAfterReopenState],
         };
 
-    /// <summary>Whether the declaration was cancelled after it had been accepted: it then becomes two cases.</summary>
+    /// <summary>
+    /// Whether the declaration was cancelled after it had been accepted: it then starts in
+    /// <see cref="CancelledAfterReopenState"/>.
+    /// </summary>
     public static bool IsCancelledAfterAcceptance(ComplianceDeclaration declaration) =>
         string.Equals(declaration.Status, CancelledStatus, StringComparison.Ordinal)
         && declaration.Audit?.Any(entry => string.Equals(entry.Action, AcceptedStatus, StringComparison.Ordinal))
             == true;
-
-    /// <summary>
-    /// The two requests that import a declaration cancelled after it was accepted: an accepted <see cref="CaseType"/>
-    /// case closed by the acceptance, and a cancelled <see cref="CancelledAfterAcceptanceCaseType"/> case closed by
-    /// the cancellation, both as <see cref="MapForImport"/> otherwise maps it.
-    /// </summary>
-    public static (CaseIntakeRequest Accepted, CaseIntakeRequest Cancelled) MapCancelledAfterAcceptanceForImport(
-        ComplianceDeclaration declaration
-    )
-    {
-        var cancelled = MapForImport(declaration);
-        var accepted = cancelled with { InitialState = StatusToState[AcceptedStatus] };
-
-        return (
-            ClosedBy(accepted, declaration, AcceptedStatus),
-            cancelled with
-            {
-                CaseType = CancelledAfterAcceptanceCaseType,
-            }
-        );
-    }
 
     // A case that starts closed by this status gets who closed it and when, from the last audit entry for it; a
     // missing user id or name is left out.

@@ -102,7 +102,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                 & s_filter.Eq(x => x.SourceVersion, stagedCase.SourceVersion)
                 & s_filter.Eq(x => x.InvalidReason, stagedCase.InvalidReason)
                 & s_filter.Eq(x => x.State, stagedCase.State)
-                & s_filter.Eq(x => x.DecisionNote, stagedCase.DecisionNote)
+                & s_filter.Eq(x => x.DecisionNotes, stagedCase.DecisionNotes)
                 & Same(RequestElement, stagedCase.Request),
             s_update.Set(x => x.LastSeenRunId, stagedCase.RunId),
             cancellationToken: cancellationToken
@@ -121,7 +121,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                     .Set(x => x.InvalidReason, stagedCase.InvalidReason)
                     .Set(x => x.State, stagedCase.State)
                     .Set(RequestElement, Bson(stagedCase.Request))
-                    .Set(x => x.DecisionNote, stagedCase.DecisionNote)
+                    .Set(x => x.DecisionNotes, stagedCase.DecisionNotes)
                     .Set(x => x.LastSeenRunId, stagedCase.RunId),
                 new UpdateOptions { IsUpsert = true },
                 cancellationToken
@@ -150,7 +150,7 @@ public sealed class StagingCaseStore(IMongoDbClientFactory connectionFactory, IL
                 .Set(x => x.InvalidReason, StagedCase.DeletedInSourceReason)
                 .Set(x => x.State, null)
                 .Set(RequestElement, BsonNull.Value)
-                .Set(x => x.DecisionNote, null),
+                .Set(x => x.DecisionNotes, []),
             cancellationToken: cancellationToken
         );
 

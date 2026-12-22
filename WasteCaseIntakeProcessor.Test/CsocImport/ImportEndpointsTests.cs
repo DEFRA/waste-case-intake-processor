@@ -106,8 +106,8 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         var check = run.GetProperty("check");
         Assert.True(check.GetProperty("allMatch").GetBoolean());
         // total; 3 statuses, 2 types, 4 countries and the year read (2026), with an "other" row each; staged; a row per
-        // state.
-        Assert.Equal(19, check.GetProperty("rows").GetArrayLength());
+        // state, CANCELLED_AFTER_REOPEN included.
+        Assert.Equal(20, check.GetProperty("rows").GetArrayLength());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("state").GetProperty("SUBMITTED").GetInt32());
         Assert.Equal(2, check.GetProperty("staged").GetProperty("nation").GetProperty("ENGLAND").GetInt32());
         Assert.Empty(check.GetProperty("invalidIds").EnumerateObject());
@@ -148,7 +148,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         );
         Assert.StartsWith(
             "Accepted by regulator@ea.test on ",
-            changed["decisionNote"].AsString,
+            Assert.Single(changed["decisionNotes"].AsBsonArray).AsString,
             StringComparison.Ordinal
         );
     }
@@ -364,15 +364,10 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
-    public async Task Delete_when_run_client_deletes_the_imports_staged_cases_of_both_case_types_and_records_the_run()
+    public async Task Delete_when_run_client_deletes_the_imports_staged_csoc_cases_and_records_the_run()
     {
         await using var factory = CreateFactory();
-        await StageCases(
-            ("CSoC", "aaa"),
-            ("CSoC", "bbb"),
-            ("CSoCCancelledAfterAcceptance", "bbb"),
-            ("OtherCaseType", "ccc")
-        );
+        await StageCases(("CSoC", "aaa"), ("CSoC", "bbb"), ("OtherCaseType", "ccc"));
 
         var response = await Send(factory, HttpMethod.Delete, Staging, s_runner);
 
@@ -381,7 +376,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
             await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)
         );
         Assert.Equal(["runId", "cases"], body.RootElement.EnumerateObject().Select(property => property.Name));
-        Assert.Equal(3, body.RootElement.GetProperty("cases").GetInt32());
+        Assert.Equal(2, body.RootElement.GetProperty("cases").GetInt32());
         var left = Assert.Single(await StagedCases());
         Assert.Equal("OtherCaseType", left["caseType"].AsString);
 
@@ -390,7 +385,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         Assert.Equal("Succeeded", run.GetProperty("status").GetString());
         Assert.Equal("CSoC", run.GetProperty("caseType").GetString());
         Assert.Equal("runner", run.GetProperty("startedBy").GetString());
-        Assert.Equal(3, run.GetProperty("delete").GetProperty("cases").GetInt32());
+        Assert.Equal(2, run.GetProperty("delete").GetProperty("cases").GetInt32());
         Assert.Equal(JsonValueKind.Null, run.GetProperty("extract").ValueKind);
         Assert.Equal(JsonValueKind.Null, run.GetProperty("error").ValueKind);
     }
@@ -709,6 +704,123 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
     }
 
     [Fact]
+    public async Task Load_creates_a_declaration_accepted_then_cancelled_once_in_cancelled_after_reopen_with_both_notes_in_order()
+    {
+        const string acceptance = "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.";
+        const string cancellation =
+            "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice";
+        var page = Page(AcceptedThenCancelledDeclaration("aaa"));
+        var wasteObligations = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.OK, page)
+            .RespondWith(HttpStatusCode.OK, page)
+            .RespondWith(HttpStatusCode.OK, page)
+            .RespondWith(HttpStatusCode.OK, page)
+            .RespondToFilteredSearches(uri =>
+                Totals(uri, ("status=Cancelled", 1), ("registrationType=DirectProducer", 1), ("obligationYear=2026", 1))
+            );
+        var caseManagement = new StubHttpMessageHandler()
+            .RespondWith(HttpStatusCode.Created, CaseCreated("case-a", "CANCELLED_AFTER_REOPEN"))
+            .RespondWith(HttpStatusCode.Created, "{}")
+            .RespondWith(HttpStatusCode.Created, "{}")
+            .RespondWith(HttpStatusCode.OK, CaseTotal(1))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            // The reload, after the staging data is deleted: Case Management already has the case and both notes.
+            .RespondWith(
+                HttpStatusCode.OK,
+                CaseWithNotes("case-a", "CANCELLED_AFTER_REOPEN", cancellation, acceptance),
+                (CaseManagementClient.IdempotentReplayHeader, "true")
+            )
+            .RespondWith(HttpStatusCode.OK, CaseTotal(1))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0))
+            .RespondWith(HttpStatusCode.OK, CaseTotal(0));
+        await using var factory = CreateFactory(
+            services =>
+            {
+                UseWasteObligations(services, wasteObligations);
+                UseCaseManagement(services, caseManagement);
+            },
+            caseManagementBaseUrl: "https://case-management.test/"
+        );
+
+        var extract = await WaitForRunToEnd(factory, await StartExtract(factory));
+
+        Assert.True(extract.GetProperty("check").GetProperty("allMatch").GetBoolean());
+        Assert.Contains(extract.GetProperty("check").GetProperty("rows").EnumerateArray(), row =>
+            row.GetProperty("dimension").GetString() == "state"
+            && row.GetProperty("value").GetString() == "CANCELLED_AFTER_REOPEN"
+            && row.GetProperty("expected").GetInt32() == 1
+            && row.GetProperty("actual").GetInt32() == 1
+        );
+
+        var load = (await WaitForRunToEnd(factory, await StartLoad(factory))).GetProperty("load");
+
+        Assert.Equal(
+            (1, 1, 0, 2),
+            (
+                load.GetProperty("sent").GetInt32(),
+                load.GetProperty("created").GetInt32(),
+                load.GetProperty("alreadyExists").GetInt32(),
+                load.GetProperty("notesAdded").GetInt32()
+            )
+        );
+        Assert.Equal(
+            [
+                (HttpMethod.Post, "/cases"),
+                (HttpMethod.Post, "/cases/case-a/notes"),
+                (HttpMethod.Post, "/cases/case-a/notes"),
+            ],
+            caseManagement
+                .Requests.Where(request => request.Method == HttpMethod.Post)
+                .Select(request => (request.Method, request.RequestUri!.AbsolutePath))
+        );
+        using (var created = JsonDocument.Parse(caseManagement.Bodies[0]!))
+        {
+            Assert.Equal("CSoC", created.RootElement.GetProperty("caseType").GetString());
+            Assert.Equal("CANCELLED_AFTER_REOPEN", created.RootElement.GetProperty("initialState").GetString());
+            Assert.Equal("2026-03-02T08:00:00+00:00", created.RootElement.GetProperty("closedAt").GetString());
+        }
+        Assert.Equal([acceptance, cancellation], caseManagement.Bodies.Skip(1).Take(2).Select(NoteText));
+        var staged = Assert.Single(await StagedCases());
+        Assert.Equal(
+            ("CSoC", "Created", "CANCELLED_AFTER_REOPEN", true),
+            (
+                staged["caseType"].AsString,
+                staged["status"].AsString,
+                staged["caseState"].AsString,
+                staged["noteAdded"].AsBoolean
+            )
+        );
+
+        // Delete the staging data, extract and load again: the case is already there, and no note is added twice.
+        Assert.Equal(HttpStatusCode.OK, (await Send(factory, HttpMethod.Delete, Staging, s_runner)).StatusCode);
+        var again = await WaitForRunToEnd(factory, await StartExtract(factory));
+        Assert.True(again.GetProperty("check").GetProperty("allMatch").GetBoolean());
+
+        var reload = (await WaitForRunToEnd(factory, await StartLoad(factory))).GetProperty("load");
+
+        Assert.Equal(
+            (1, 0, 1, 0),
+            (
+                reload.GetProperty("sent").GetInt32(),
+                reload.GetProperty("created").GetInt32(),
+                reload.GetProperty("alreadyExists").GetInt32(),
+                reload.GetProperty("notesAdded").GetInt32()
+            )
+        );
+        Assert.Equal(
+            [(HttpMethod.Post, "/cases")],
+            caseManagement
+                .Requests.Skip(7)
+                .Where(request => request.Method == HttpMethod.Post)
+                .Select(request => (request.Method, request.RequestUri!.AbsolutePath))
+        );
+        Assert.Equal("AlreadyExists", Assert.Single(await StagedCases())["status"].AsString);
+    }
+
+    [Fact]
     public async Task Load_when_no_extract_has_run_returns_conflict_with_the_reason_and_starts_nothing()
     {
         await using var factory = CreateFactory(caseManagementBaseUrl: "https://case-management.test/");
@@ -925,6 +1037,26 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
         }
         """;
 
+    // A declaration accepted by first@ea.test, then cancelled by second@ea.test: it becomes one case.
+    private static string AcceptedThenCancelledDeclaration(string id) => $$"""
+        {
+          "id": "{{id}}", "version": 1, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",
+          "obligationYear": 2026,
+          "organisation": {
+            "id": "5dbef606-3611-42f4-b39f-cad828badc12", "registrationType": "DirectProducer",
+            "regulator": "Environment Agency", "name": "Acme Packaging Ltd"
+          },
+          "audit": [
+            { "action": "Submitted", "timestamp": "2025-11-03T09:15:00Z", "user": { "email": "producer@acme.test" } },
+            { "action": "Accepted", "timestamp": "2026-02-10T14:30:00Z", "user": { "email": "first@ea.test" } },
+            {
+              "action": "Cancelled", "timestamp": "2026-03-02T08:00:00Z", "user": { "email": "second@ea.test" },
+              "reason": "Paid twice"
+            }
+          ]
+        }
+        """;
+
     private static void UseCaseManagement(IServiceCollection services, StubHttpMessageHandler handler) =>
         services
             .AddHttpClient<ICaseManagementClient, CaseManagementClient>()
@@ -941,6 +1073,47 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
           "timeline": [{ "action": "case-created", "details": { "source": "csoc-import" }, "stateId": "{{state}}" }]
         }
         """;
+
+    // Case Management's answer for a case the import created in the state, with these notes added since, newest first.
+    private static string CaseWithNotes(string id, string state, params string[] notes) =>
+        JsonSerializer.Serialize(
+            new
+            {
+                id,
+                caseType = "CSoC",
+                stateId = state,
+                nation = "ENGLAND",
+                timeline = notes
+                    .Select(note => new
+                    {
+                        action = "note-added",
+                        details = new Dictionary<string, string> { ["text"] = note },
+                        stateId = (string?)null,
+                    })
+                    .Append(
+                        new
+                        {
+                            action = "case-created",
+                            details = new Dictionary<string, string> { ["source"] = "csoc-import" },
+                            stateId = (string?)state,
+                        }
+                    ),
+            }
+        );
+
+    private static string? NoteText(string? body)
+    {
+        using var note = JsonDocument.Parse(body!);
+        return note.RootElement.GetProperty("text").GetString();
+    }
+
+    private static async Task<string> StartLoad(WebApplicationFactory<Program> factory)
+    {
+        var response = await Send(factory, HttpMethod.Post, Load, s_runner);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<RunStarted>(TestContext.Current.CancellationToken);
+        return body!.RunId;
+    }
 
     // A finished extract run, with a check that matches or not (none when null).
     private async Task<StagingRunStore> SeedExtract(StagingRunStatus status, bool? allMatch)
@@ -1054,7 +1227,7 @@ public class ImportEndpointsTests(MongoIntegrationFixture mongo) : IClassFixture
                     InvalidReason: "missing-created",
                     State: null,
                     Request: null,
-                    DecisionNote: null,
+                    DecisionNotes: [],
                     RunId: "seed"
                 ),
                 TestContext.Current.CancellationToken

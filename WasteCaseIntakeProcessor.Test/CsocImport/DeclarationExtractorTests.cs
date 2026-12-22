@@ -42,12 +42,12 @@ public class DeclarationExtractorTests
             [("aaa", 3, "ACCEPTED"), ("bbb", 1, "SUBMITTED")],
             writes.Select(write => (write.SourceSystemId, write.SourceVersion, write.State))
         );
-        Assert.NotNull(writes[0].DecisionNote);
-        Assert.Null(writes[1].DecisionNote);
+        Assert.Single(writes[0].DecisionNotes);
+        Assert.Empty(writes[1].DecisionNotes);
     }
 
     [Fact]
-    public async Task Extract_stages_and_counts_both_cases_of_a_declaration_accepted_then_cancelled()
+    public async Task Extract_stages_and_counts_one_case_for_a_declaration_accepted_then_cancelled()
     {
         Respond(Declarations.Of(total: 2, page: 1, CancelledAfterAcceptance("aaa", 5), Valid("bbb", 1, "Submitted")));
 
@@ -56,18 +56,17 @@ public class DeclarationExtractorTests
         var writes = StagedWrites();
         Assert.Equal(
             [
-                ("aaa", CsocCaseIntakeMapper.CaseType, "ACCEPTED"),
-                ("aaa", CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, "CANCELLED"),
-                ("bbb", CsocCaseIntakeMapper.CaseType, "SUBMITTED"),
+                ("aaa", CsocCaseIntakeMapper.CaseType, "CANCELLED_AFTER_REOPEN", 2),
+                ("bbb", CsocCaseIntakeMapper.CaseType, "SUBMITTED", 0),
             ],
-            writes.Select(write => (write.SourceSystemId, write.CaseType, write.State))
+            writes.Select(write => (write.SourceSystemId, write.CaseType, write.State, write.DecisionNotes.Count))
         );
-        Assert.Equal((2, 3, 3, 0), (counts.Fetched, counts.Inserted, counts.Pending, counts.Invalid));
+        Assert.Equal((2, 2, 2, 0), (counts.Fetched, counts.Inserted, counts.Pending, counts.Invalid));
         Assert.Equal(1, counts.Tallies!["cancelledAfterAcceptance"]["Cancelled"]);
     }
 
     [Fact]
-    public async Task Extract_doesnt_tally_a_declaration_accepted_then_cancelled_that_cant_become_its_cases()
+    public async Task Extract_doesnt_tally_a_declaration_accepted_then_cancelled_that_cant_become_its_case()
     {
         var incomplete = CancelledAfterAcceptance("aaa", 5)
             .Replace("\"user\": { \"email\": \"first@ea.test\" }", "\"user\": {}", StringComparison.Ordinal);
@@ -520,7 +519,7 @@ public class DeclarationExtractorTests
         }
         """;
 
-    // A declaration accepted and then cancelled: it becomes two cases.
+    // A declaration accepted and then cancelled: it becomes one case in CANCELLED_AFTER_REOPEN.
     private static string CancelledAfterAcceptance(string id, int version) => $$"""
         {
           "id": "{{id}}", "version": {{version}}, "created": "2025-11-03T09:15:00Z", "status": "Cancelled",

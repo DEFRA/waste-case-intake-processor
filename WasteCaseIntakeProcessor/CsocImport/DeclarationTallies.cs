@@ -60,8 +60,8 @@ public sealed class DeclarationTallies
         Count(InvalidStatus, OneOf(declaration.Status, s_statuses));
 
     /// <summary>
-    /// Counts a declaration cancelled after it was accepted that became its two cases, by its status, so the check can
-    /// expect an extra accepted case for each.
+    /// Counts a declaration cancelled after it was accepted that became a case in <c>CANCELLED_AFTER_REOPEN</c>, by its
+    /// status, so the check can expect it there rather than in <c>CANCELLED</c>.
     /// </summary>
     public void AddCancelledAfterAcceptance(ComplianceDeclaration declaration) =>
         Count(CancelledAfterAcceptance, OneOf(declaration.Status, s_statuses));

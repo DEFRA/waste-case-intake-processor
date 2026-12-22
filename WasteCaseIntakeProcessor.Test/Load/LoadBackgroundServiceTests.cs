@@ -62,10 +62,10 @@ public class LoadBackgroundServiceTests
         var mismatch = Staged("c");
         var failed = Staged("d");
         ToLoadReturns(submitted, accepted, mismatch, failed);
-        LoaderReturns(submitted, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
-        LoaderReturns(accepted, Outcome(StagedCaseStatus.AlreadyExists, noteAdded: true), noteAddedNow: true);
-        LoaderReturns(mismatch, Outcome(StagedCaseStatus.StateMismatch), noteAddedNow: false);
-        LoaderReturns(failed, Outcome(StagedCaseStatus.Failed, error: "http-500"), noteAddedNow: false);
+        LoaderReturns(submitted, Outcome(StagedCaseStatus.Created), notesAdded: 0);
+        LoaderReturns(accepted, Outcome(StagedCaseStatus.AlreadyExists, noteAdded: true), notesAdded: 1);
+        LoaderReturns(mismatch, Outcome(StagedCaseStatus.StateMismatch), notesAdded: 0);
+        LoaderReturns(failed, Outcome(StagedCaseStatus.Failed, error: "http-500"), notesAdded: 0);
         using var service = await StartService();
 
         _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
@@ -113,6 +113,36 @@ public class LoadBackgroundServiceTests
     }
 
     [Fact]
+    public async Task Run_counts_each_note_a_load_added_not_each_case()
+    {
+        var twoNotes = Staged("a");
+        ToLoadReturns(twoNotes);
+        LoaderReturns(twoNotes, Outcome(StagedCaseStatus.Created, noteAdded: true), notesAdded: 2);
+        using var service = await StartService();
+
+        _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
+
+        await Eventually.True(FinishWasCalled, "the run to be recorded");
+        await _runStore
+            .Received(1)
+            .FinishLoad(
+                "load-1",
+                StagingRunStatus.Succeeded,
+                new LoadCounts
+                {
+                    ExtractRunId = "extract-1",
+                    Sent = 1,
+                    Created = 1,
+                    NotesAdded = 2,
+                },
+                null,
+                Arg.Any<CancellationToken>()
+            );
+        Assert.Contains(_log.Entries, entry => entry.Message.Contains("2 notes added", StringComparison.Ordinal));
+        await service.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task Run_with_nothing_to_load_succeeds_with_zero_counts()
     {
         ToLoadReturns();
@@ -139,7 +169,7 @@ public class LoadBackgroundServiceTests
         var first = Staged("a");
         var second = Staged("b");
         ToLoadReturns(first, second);
-        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), notesAdded: 0);
         _runStore.RenewLease("load-1", null, Arg.Any<CancellationToken>()).Returns(true, false);
         using var service = await StartService();
 
@@ -184,8 +214,8 @@ public class LoadBackgroundServiceTests
         var first = Staged("a");
         var second = Staged("b");
         ToLoadReturns(first, second);
-        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
-        LoaderReturns(second, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), notesAdded: 0);
+        LoaderReturns(second, Outcome(StagedCaseStatus.Created), notesAdded: 0);
         _cases
             .RecordOutcome(second.Id, Arg.Any<StagedCaseOutcome>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new TimeoutException());
@@ -218,7 +248,7 @@ public class LoadBackgroundServiceTests
         var first = Staged("a");
         var second = Staged("b");
         ToLoadReturns(first, second);
-        LoaderReturns(first, Outcome(StagedCaseStatus.Created), noteAddedNow: false);
+        LoaderReturns(first, Outcome(StagedCaseStatus.Created), notesAdded: 0);
         var started = new TaskCompletionSource();
         _loader
             .Load(s_import, second, Arg.Any<CancellationToken>())
@@ -226,7 +256,7 @@ public class LoadBackgroundServiceTests
             {
                 started.SetResult();
                 await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-                return new StagedCaseLoad(Outcome(StagedCaseStatus.Created), false);
+                return new StagedCaseLoad(Outcome(StagedCaseStatus.Created), 0);
             });
         var service = await StartService();
         _runs.Enqueue(new LoadRun(s_import, "load-1", "extract-1", "operator"));
@@ -517,10 +547,10 @@ public class LoadBackgroundServiceTests
             .ToLoad(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(stagedCases);
 
-    private void LoaderReturns(StagedCase stagedCase, StagedCaseOutcome outcome, bool noteAddedNow) =>
+    private void LoaderReturns(StagedCase stagedCase, StagedCaseOutcome outcome, int notesAdded) =>
         _loader
             .Load(s_import, stagedCase, Arg.Any<CancellationToken>())
-            .Returns(new StagedCaseLoad(outcome, noteAddedNow));
+            .Returns(new StagedCaseLoad(outcome, notesAdded));
 
     private static StagedCaseOutcome Outcome(StagedCaseStatus status, bool noteAdded = false, string? error = null) =>
         new(status, status == StagedCaseStatus.Failed ? null : "case-1", "ACCEPTED", noteAdded, error);

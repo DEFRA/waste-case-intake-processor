@@ -46,7 +46,7 @@ public class DeclarationCaseTests
         Assert.Equal(StagedCaseStatus.Pending, staged.Status);
         Assert.Null(staged.InvalidReason);
         Assert.Equal(state, staged.State);
-        Assert.Equal(note, staged.DecisionNote);
+        Assert.Equal(note is null ? [] : [note], staged.DecisionNotes);
         Assert.NotNull(staged.Request);
         Assert.Equal(state, staged.Request["initialState"].AsString);
         Assert.Equal("2025-11-03T09:15:00+00:00", staged.Request["createdAt"].AsString);
@@ -77,65 +77,115 @@ public class DeclarationCaseTests
     }
 
     [Fact]
-    public void For_accepted_then_cancelled_stages_an_accepted_csoc_case_and_a_cancelled_case_of_the_new_type()
+    public void For_accepted_then_cancelled_stages_one_csoc_case_in_cancelled_after_reopen_with_both_notes_in_order()
     {
-        var declaration = Declaration("Cancelled") with
-        {
-            Audit =
+        var declaration = AcceptedThenCancelled();
+
+        var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
+
+        Assert.Equal(CsocCaseIntakeMapper.CaseType, staged.CaseType);
+        Assert.Equal(StagedCaseStatus.Pending, staged.Status);
+        Assert.Null(staged.InvalidReason);
+        Assert.Equal(declaration.Id, staged.SourceSystemId);
+        Assert.Equal(declaration.Version, staged.SourceVersion);
+        Assert.Equal(RunId, staged.RunId);
+        Assert.Equal("CANCELLED_AFTER_REOPEN", staged.State);
+        Assert.Equal(
             [
-                Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test"),
-                Entry("Accepted", "2026-02-10T14:30:00Z", "first@ea.test"),
-                Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", "Paid twice"),
+                "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.",
+                "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
             ],
-        };
-
-        var staged = DeclarationCase.For(declaration, RunId);
-
-        Assert.Equal(2, staged.Count);
-        var (accepted, cancelled) = (staged[0], staged[1]);
-        Assert.Equal(CsocCaseIntakeMapper.CaseType, accepted.CaseType);
-        Assert.Equal("ACCEPTED", accepted.State);
-        Assert.Equal(
-            "Accepted by first@ea.test on 2026-02-10T14:30:00Z before this case was imported.",
-            accepted.DecisionNote
+            staged.DecisionNotes
         );
-        Assert.Equal(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType, cancelled.CaseType);
-        Assert.Equal("CANCELLED", cancelled.State);
-        Assert.Equal(
-            "Cancelled by second@ea.test on 2026-03-02T08:00:00Z before this case was imported. Reason: Paid twice",
-            cancelled.DecisionNote
-        );
-        Assert.All(staged, row =>
-        {
-            Assert.Equal(StagedCaseStatus.Pending, row.Status);
-            Assert.Equal(declaration.Id, row.SourceSystemId);
-            Assert.Equal(declaration.Version, row.SourceVersion);
-            Assert.Equal(RunId, row.RunId);
-            Assert.Equal(row.CaseType, row.Request!["caseType"].AsString);
-            Assert.Equal(row.State, row.Request["initialState"].AsString);
-            Assert.Equal("2025-11-03T09:15:00+00:00", row.Request["createdAt"].AsString);
-        });
-        Assert.Equal("2026-02-10T14:30:00+00:00", accepted.Request!["closedAt"].AsString);
-        Assert.Equal("2026-03-02T08:00:00+00:00", cancelled.Request!["closedAt"].AsString);
+        Assert.Equal("CSoC", staged.Request!["caseType"].AsString);
+        Assert.Equal("CANCELLED_AFTER_REOPEN", staged.Request["initialState"].AsString);
+        Assert.Equal("2025-11-03T09:15:00+00:00", staged.Request["createdAt"].AsString);
+        Assert.Equal("regulator-2", staged.Request["closedById"].AsString);
+        Assert.Equal("Alex Jones", staged.Request["closedByName"].AsString);
+        Assert.Equal("2026-03-02T08:00:00+00:00", staged.Request["closedAt"].AsString);
     }
 
-    [Fact]
-    public void For_accepted_then_cancelled_without_a_complete_acceptance_stages_one_invalid_csoc_case()
+    // Keyed by case, so the theory's data is the case alone: xUnit can show each row only if its data serialises.
+    private static readonly Dictionary<
+        string,
+        (ComplianceDeclaration Declaration, string Reason)
+    > s_invalidAcceptedThenCancelled = new(StringComparer.Ordinal)
     {
-        var declaration = Declaration("Cancelled") with
         {
-            Audit =
-            [
-                new DeclarationAuditEntry(Action: "Accepted"),
-                Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", "Paid twice"),
-            ],
-        };
+            "incomplete acceptance",
+            (
+                AcceptedThenCancelled(
+                    accepted: new DeclarationAuditEntry(Action: "Accepted", Timestamp: Time("2026-02-10T14:30:00Z"))
+                ),
+                "incomplete-decision-audit"
+            )
+        },
+        {
+            "missing cancellation",
+            (
+                AcceptedThenCancelled() with
+                {
+                    Audit = [Entry("Accepted", "2026-02-10T14:30:00Z", "first@ea.test")],
+                },
+                "missing-decision-audit"
+            )
+        },
+        {
+            "incomplete cancellation",
+            (
+                AcceptedThenCancelled(
+                    cancelled: new DeclarationAuditEntry(
+                        Action: "Cancelled",
+                        User: new DeclarationUser(Email: "second@ea.test"),
+                        Reason: "Paid twice"
+                    )
+                ),
+                "incomplete-decision-audit"
+            )
+        },
+        {
+            "missing cancellation reason",
+            (
+                AcceptedThenCancelled(cancelled: Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", " ")),
+                "missing-cancellation-reason"
+            )
+        },
+        {
+            "acceptance note too long",
+            (
+                AcceptedThenCancelled(
+                    accepted: Entry("Accepted", "2026-02-10T14:30:00Z", new string('a', 4000) + "@ea.test")
+                ),
+                "decision-note-too-long"
+            )
+        },
+        {
+            "cancellation note too long",
+            (
+                AcceptedThenCancelled(
+                    cancelled: Entry("Cancelled", "2026-03-02T08:00:00Z", "second@ea.test", new string('x', 4000))
+                ),
+                "decision-note-too-long"
+            )
+        },
+    };
+
+    public static TheoryData<string> InvalidAcceptedThenCancelled => new(s_invalidAcceptedThenCancelled.Keys);
+
+    [Theory]
+    [MemberData(nameof(InvalidAcceptedThenCancelled))]
+    public void For_accepted_then_cancelled_when_either_note_cant_be_built_stages_one_invalid_csoc_case(string name)
+    {
+        var (declaration, reason) = s_invalidAcceptedThenCancelled[name];
 
         var staged = Assert.Single(DeclarationCase.For(declaration, RunId));
 
         Assert.Equal(CsocCaseIntakeMapper.CaseType, staged.CaseType);
         Assert.Equal(StagedCaseStatus.Invalid, staged.Status);
-        Assert.Equal("incomplete-decision-audit", staged.InvalidReason);
+        Assert.Equal(reason, staged.InvalidReason);
+        Assert.Null(staged.State);
+        Assert.Null(staged.Request);
+        Assert.Empty(staged.DecisionNotes);
     }
 
     [Fact]
@@ -236,7 +286,7 @@ public class DeclarationCaseTests
         Assert.Equal(reason, staged.InvalidReason);
         Assert.Null(staged.State);
         Assert.Null(staged.Request);
-        Assert.Null(staged.DecisionNote);
+        Assert.Empty(staged.DecisionNotes);
         Assert.Equal(declaration.Id, staged.SourceSystemId);
         Assert.Equal(declaration.Version, staged.SourceVersion);
         Assert.Equal(RunId, staged.RunId);
@@ -278,6 +328,27 @@ public class DeclarationCaseTests
                 _ => [Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test")],
             }
         );
+
+    // Submitted, accepted by first@ea.test, then cancelled by second@ea.test (regulator-2, Alex Jones).
+    private static ComplianceDeclaration AcceptedThenCancelled(
+        DeclarationAuditEntry? accepted = null,
+        DeclarationAuditEntry? cancelled = null
+    ) =>
+        Declaration("Cancelled") with
+        {
+            Audit =
+            [
+                Entry("Submitted", "2025-11-03T09:15:00Z", "producer@acme.test"),
+                accepted ?? Entry("Accepted", "2026-02-10T14:30:00Z", "first@ea.test"),
+                cancelled
+                    ?? new DeclarationAuditEntry(
+                        Action: "Cancelled",
+                        Timestamp: Time("2026-03-02T08:00:00Z"),
+                        User: new DeclarationUser(Id: "regulator-2", Email: "second@ea.test", Name: "Alex Jones"),
+                        Reason: "Paid twice"
+                    ),
+            ],
+        };
 
     private static DeclarationOrganisation Organisation() =>
         new(

@@ -12,11 +12,25 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
 
     public List<HttpRequestMessage> Requests { get; } = [];
 
-    public StubHttpMessageHandler RespondWith(HttpStatusCode statusCode, string body = "")
+    /// <summary>Each request's body, read while it is sent (the client disposes it once the call returns).</summary>
+    public List<string?> Bodies { get; } = [];
+
+    public StubHttpMessageHandler RespondWith(
+        HttpStatusCode statusCode,
+        string body = "",
+        params (string Name, string Value)[] headers
+    )
     {
         _responses.Enqueue(() =>
-            new HttpResponseMessage(statusCode) { Content = new StringContent(body, Encoding.UTF8, "application/json") }
-        );
+        {
+            var response = new HttpResponseMessage(statusCode)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            foreach (var (name, value) in headers)
+                response.Headers.Add(name, value);
+            return response;
+        });
 
         return this;
     }
@@ -59,29 +73,24 @@ public sealed class StubHttpMessageHandler : HttpMessageHandler
         return this;
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(
+    protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken
     )
     {
         Requests.Add(request);
+        Bodies.Add(request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken));
 
         if (_filteredSearch is not null && IsFilteredSearch(request.RequestUri))
-            return Task.FromResult(
-                new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        _filteredSearch(request.RequestUri!),
-                        Encoding.UTF8,
-                        "application/json"
-                    ),
-                }
-            );
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(_filteredSearch(request.RequestUri!), Encoding.UTF8, "application/json"),
+            };
 
         if (_responses.Count == 0)
             throw new InvalidOperationException("No stub response left for " + request.RequestUri);
 
-        return Task.FromResult(_responses.Dequeue()());
+        return _responses.Dequeue()();
     }
 
     private static bool IsFilteredSearch(Uri? uri) =>

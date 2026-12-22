@@ -94,7 +94,9 @@ public static class StagingRunStep
     public const string Check = "check";
 }
 
-/// <summary>What a load run sent to Case Management and what came of it. All but the extract run count cases.</summary>
+/// <summary>
+/// What a load run sent to Case Management and what came of it. All but the extract run and the notes count cases.
+/// </summary>
 public sealed record LoadCounts
 {
     /// <summary>The extract run whose cases the load sent.</summary>
@@ -111,7 +113,7 @@ public sealed record LoadCounts
 
     public int Failed { get; init; }
 
-    /// <summary>Decision notes added by this run.</summary>
+    /// <summary>Decision notes added by this run, counted per note, not per case.</summary>
     public int NotesAdded { get; init; }
 }
 
