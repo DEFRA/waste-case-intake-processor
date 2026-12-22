@@ -88,7 +88,7 @@ public static class ImportEndpoints
             : Results.Ok(RunResponse.From(run));
     }
 
-    // Deletes the CSoC import's staged cases of both case types (personal data) once the import is signed off.
+    // Deletes the CSoC import's staged cases (personal data) once the import is signed off.
     // Under the import's lock, as a run of its own, so it can't race an extract and leaves a record of what was
     // deleted. Run records are kept.
     private static async Task<IResult> DeleteStaging(HttpContext context, [FromServices] ILoggerFactory loggers)
