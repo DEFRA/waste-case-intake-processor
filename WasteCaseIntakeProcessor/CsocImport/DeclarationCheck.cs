@@ -111,13 +111,10 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
             cancellationToken
         );
 
-        // A declaration cancelled after it was accepted becomes two cases: one more than declarations read.
-        var cancelledAfterAcceptance = (
-            tallies.GetValueOrDefault(DeclarationTallies.CancelledAfterAcceptance) ?? new Dictionary<string, int>()
-        ).Values.Sum();
+        // One case per declaration read, invalid or not.
         var staged = await cases.CountRun(CsocCaseIntakeMapper.ImportCaseTypes, runId, cancellationToken);
-        rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched + cancelledAfterAcceptance, staged.Cases));
-        rows.AddRange(StateRows(tallies, staged, cancelledAfterAcceptance));
+        rows.Add(StagingCheckRow.Of("staged", "cases", counts.Fetched, staged.Cases));
+        rows.AddRange(StateRows(tallies, staged));
 
         var stagedByCaseType = new Dictionary<string, StagedRunCounts>(StringComparer.Ordinal);
         foreach (var caseType in CsocCaseIntakeMapper.ImportCaseTypes)
@@ -162,15 +159,16 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
     }
 
     // Per status: the pending cases staged in its state against the declarations read with it, less those that can't
-    // become a case; each declaration cancelled after it was accepted also has an accepted case.
+    // become a case. A declaration cancelled after it was accepted counts in CANCELLED_AFTER_REOPEN, not CANCELLED.
     private static IEnumerable<StagingCheckRow> StateRows(
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies,
-        StagedRunCounts staged,
-        int cancelledAfterAcceptance
+        StagedRunCounts staged
     )
     {
         var read = tallies.GetValueOrDefault(DeclarationTallies.Status) ?? new Dictionary<string, int>();
         var invalid = tallies.GetValueOrDefault(DeclarationTallies.InvalidStatus) ?? new Dictionary<string, int>();
+        var cancelledAfterAcceptance = tallies.GetValueOrDefault(DeclarationTallies.CancelledAfterAcceptance)
+            ?? new Dictionary<string, int>();
         foreach (var status in Enum.GetNames<ComplianceDeclarationStatus>())
         {
             var state = CsocCaseIntakeMapper.ImportState(status)
@@ -180,10 +178,17 @@ public sealed class DeclarationCheck(IWasteObligationsClient client, IStagingCas
                 state,
                 read.GetValueOrDefault(status)
                     - invalid.GetValueOrDefault(status)
-                    + (status == nameof(ComplianceDeclarationStatus.Accepted) ? cancelledAfterAcceptance : 0),
+                    - cancelledAfterAcceptance.GetValueOrDefault(status),
                 staged.State.GetValueOrDefault(state)
             );
         }
+
+        yield return StagingCheckRow.Of(
+            "state",
+            CsocCaseIntakeMapper.CancelledAfterReopenState,
+            cancelledAfterAcceptance.Values.Sum(),
+            staged.State.GetValueOrDefault(CsocCaseIntakeMapper.CancelledAfterReopenState)
+        );
     }
 
     private static IEnumerable<int> YearsRead(IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> tallies) =>

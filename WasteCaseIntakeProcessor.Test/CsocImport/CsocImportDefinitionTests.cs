@@ -7,7 +7,7 @@ namespace WasteCaseIntakeProcessor.Test.CsocImport;
 public class CsocImportDefinitionTests
 {
     [Fact]
-    public void Loads_both_csoc_case_types_under_the_csoc_lock_and_adds_notes_as_the_csoc_import()
+    public void Loads_the_csoc_case_type_under_the_csoc_lock_and_adds_notes_as_the_csoc_import()
     {
         Assert.Equal(
             new ImportDefinition(
@@ -20,6 +20,6 @@ public class CsocImportDefinitionTests
             ),
             CsocImportDefinition.Value
         );
-        Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], CsocImportDefinition.Value.CaseTypes);
+        Assert.Equal(["CSoC"], CsocImportDefinition.Value.CaseTypes);
     }
 }

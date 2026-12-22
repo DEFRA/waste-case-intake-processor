@@ -6,34 +6,30 @@ using WasteCaseIntakeProcessor.Staging;
 
 namespace WasteCaseIntakeProcessor.CsocImport;
 
-/// <summary>Works out the cases a compliance declaration becomes, or why it can't become one.</summary>
+/// <summary>Works out the case a compliance declaration becomes, or why it can't become one.</summary>
 public static class DeclarationCase
 {
     /// <summary>
-    /// The staged cases for the declaration, read by the run: pending, each with Case Management's request exactly as
-    /// the client would send it and its decision notes in order. One case, or two for a declaration cancelled after it
-    /// was accepted (an accepted <c>CSoC</c> case and a cancelled case of the new type). If any can't be built, one
-    /// invalid <c>CSoC</c> case with the first reason.
+    /// The one staged case for the declaration, read by the run: pending, with Case Management's request exactly as
+    /// the client would send it and its decision notes in order. A declaration cancelled after it was accepted starts in
+    /// <c>CANCELLED_AFTER_REOPEN</c> with two notes: the acceptance, then the cancellation. If it can't be built, an
+    /// invalid case with the first reason.
     /// </summary>
     public static IReadOnlyList<StagedCaseWrite> For(ComplianceDeclaration declaration, string runId)
     {
         try
         {
+            var request = CsocCaseIntakeMapper.MapForImport(declaration);
             if (CsocCaseIntakeMapper.IsCancelledAfterAcceptance(declaration))
             {
-                var (accepted, cancelled) = CsocCaseIntakeMapper.MapCancelledAfterAcceptanceForImport(declaration);
                 var acceptanceNote = DecisionNote.ForAcceptance(declaration);
-                var cancellationNote = DecisionNote.For(declaration);
+                var cancellationNote = DecisionNote.For(declaration)!;
 
-                return
-                [
-                    Pending(declaration, runId, accepted, acceptanceNote),
-                    Pending(declaration, runId, cancelled, cancellationNote),
-                ];
+                return [Pending(declaration, runId, request, [acceptanceNote, cancellationNote])];
             }
 
-            var request = CsocCaseIntakeMapper.MapForImport(declaration);
-            return [Pending(declaration, runId, request, DecisionNote.For(declaration))];
+            var note = DecisionNote.For(declaration);
+            return [Pending(declaration, runId, request, note is null ? [] : [note])];
         }
         catch (IntakeEventProcessingException exception)
         {
@@ -51,7 +47,7 @@ public static class DeclarationCase
         ComplianceDeclaration declaration,
         string runId,
         CaseIntakeRequest request,
-        string? note
+        IReadOnlyList<string> notes
     )
     {
         var body = JsonSerializer.SerializeToElement(request, CaseManagementClient.JsonOptions);
@@ -60,7 +56,7 @@ public static class DeclarationCase
         {
             State = request.InitialState,
             Request = StagedPayload.FromJson(body),
-            DecisionNotes = note is null ? [] : [note],
+            DecisionNotes = notes,
         };
     }
 

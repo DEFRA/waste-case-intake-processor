@@ -257,25 +257,30 @@ public class CsocCaseIntakeMapperTests
     }
 
     [Fact]
-    public void MapCancelledAfterAcceptanceForImport_gives_an_accepted_csoc_case_and_a_cancelled_case_of_the_new_type()
+    public void MapForImport_starts_a_declaration_accepted_then_cancelled_as_a_csoc_case_in_cancelled_after_reopen()
     {
-        var declaration = ImportDeclaration("Cancelled");
-
-        var (accepted, cancelled) = CsocCaseIntakeMapper.MapCancelledAfterAcceptanceForImport(declaration);
-
-        var single = CsocCaseIntakeMapper.MapForImport(declaration);
-        Assert.Equal(("CSoC", "ACCEPTED"), (accepted.CaseType, accepted.InitialState));
-        Assert.Equal(("CSoCCancelledAfterAcceptance", "CANCELLED"), (cancelled.CaseType, cancelled.InitialState));
-        Assert.All(new[] { accepted, cancelled }, request =>
+        var declaration = ImportDeclaration("Cancelled") with
         {
-            Assert.Equal(single.SourceSystemId, request.SourceSystemId);
-            Assert.Equal(declaration.Created, request.CreatedAt);
-            Assert.Equal(CsocCaseIntakeMapper.ImportSource, request.Source);
-            Assert.Equal(single.Nation, request.Nation);
-            Assert.Equal(single.OrgId, request.OrgId);
-            Assert.Equal(single.ProducerType, request.ProducerType);
-            Assert.Equal(single.DisplayData, request.DisplayData);
-        });
+            Audit =
+            [
+                AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer"),
+                AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel"),
+                AuditEntry("Cancelled", "2026-03-02T08:00:00Z", "regulator-2", "Alex Jones"),
+            ],
+        };
+
+        var import = CsocCaseIntakeMapper.MapForImport(declaration);
+
+        var live = CsocCaseIntakeMapper.Map(declaration);
+        Assert.Equal(("CSoC", "CANCELLED_AFTER_REOPEN"), (import.CaseType, import.InitialState));
+        Assert.Equal(CsocCaseIntakeMapper.CancelledAfterReopenState, import.InitialState);
+        Assert.Equal(live.SourceSystemId, import.SourceSystemId);
+        Assert.Equal(declaration.Created, import.CreatedAt);
+        Assert.Equal(CsocCaseIntakeMapper.ImportSource, import.Source);
+        Assert.Equal(live.Nation, import.Nation);
+        Assert.Equal(live.OrgId, import.OrgId);
+        Assert.Equal(live.ProducerType, import.ProducerType);
+        Assert.Equal(live.DisplayData, import.DisplayData);
     }
 
     [Theory]
@@ -333,34 +338,53 @@ public class CsocCaseIntakeMapperTests
     }
 
     [Fact]
-    public void MapCancelledAfterAcceptanceForImport_closes_each_case_with_its_own_decision()
+    public void MapForImport_closes_a_declaration_accepted_then_cancelled_with_its_last_cancellation()
     {
         var declaration = ImportDeclaration("Cancelled") with
         {
             Audit =
             [
                 AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer"),
-                AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel"),
-                AuditEntry("Cancelled", "2026-03-02T08:00:00Z", "regulator-2", "Alex Jones"),
+                AuditEntry("Cancelled", "2026-01-05T10:00:00Z", "regulator-1", "Robin Earlier"),
+                AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-2", "Sam Patel"),
+                AuditEntry("Cancelled", "2026-03-02T08:00:00Z", "regulator-3", "Alex Jones"),
             ],
         };
 
-        var (accepted, cancelled) = CsocCaseIntakeMapper.MapCancelledAfterAcceptanceForImport(declaration);
+        var import = CsocCaseIntakeMapper.MapForImport(declaration);
 
         Assert.Equal(
-            ("regulator-1", "Sam Patel", Time("2026-02-10T14:30:00Z")),
-            (accepted.ClosedById, accepted.ClosedByName, accepted.ClosedAt)
-        );
-        Assert.Equal(
-            ("regulator-2", "Alex Jones", Time("2026-03-02T08:00:00Z")),
-            (cancelled.ClosedById, cancelled.ClosedByName, cancelled.ClosedAt)
+            ("regulator-3", "Alex Jones", Time("2026-03-02T08:00:00Z")),
+            (import.ClosedById, import.ClosedByName, import.ClosedAt)
         );
     }
 
     [Fact]
-    public void ImportCaseTypes_are_csoc_and_cancelled_after_acceptance()
+    public void ImportCaseTypes_are_csoc_only()
     {
-        Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], CsocCaseIntakeMapper.ImportCaseTypes);
+        Assert.Equal(["CSoC"], CsocCaseIntakeMapper.ImportCaseTypes);
+    }
+
+    [Fact]
+    public void ImportStatesByCaseType_gives_csoc_the_state_of_each_status_and_cancelled_after_reopen()
+    {
+        var states = Assert.Single(CsocCaseIntakeMapper.ImportStatesByCaseType);
+
+        Assert.Equal("CSoC", states.Key);
+        Assert.Equal(
+            ["ACCEPTED", "CANCELLED", "CANCELLED_AFTER_REOPEN", "SUBMITTED"],
+            states.Value.Order(StringComparer.Ordinal)
+        );
+    }
+
+    [Theory]
+    [InlineData("Submitted", "SUBMITTED")]
+    [InlineData("Accepted", "ACCEPTED")]
+    [InlineData("Cancelled", "CANCELLED")]
+    [InlineData("Unsubmitted", null)]
+    public void ImportState_gives_the_state_of_each_status(string status, string? expected)
+    {
+        Assert.Equal(expected, CsocCaseIntakeMapper.ImportState(status));
     }
 
     [Fact]

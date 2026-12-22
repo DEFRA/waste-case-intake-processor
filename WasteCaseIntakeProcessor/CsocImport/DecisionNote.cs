@@ -34,7 +34,7 @@ public static class DecisionNote
     }
 
     /// <summary>
-    /// The acceptance note for a declaration cancelled after it was accepted: the accepted case's note, from the last
+    /// The acceptance note for a declaration cancelled after it was accepted: its case's first note, from the last
     /// acceptance in its audit. Throws <see cref="IntakeEventProcessingException"/> with the reason when it can't be
     /// built.
     /// </summary>

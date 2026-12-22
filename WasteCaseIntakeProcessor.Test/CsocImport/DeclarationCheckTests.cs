@@ -30,7 +30,6 @@ public class DeclarationCheckTests
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
         CountRunOf(CsocCaseIntakeMapper.CaseType)
             .Returns(Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED", 1)));
-        CountRunOf(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType).Returns(Staged(cases: 0));
         _cases
             .InvalidIds(CsocCaseIntakeMapper.ImportCaseTypes, DeclarationCheck.MaxIds, Arg.Any<CancellationToken>())
             .Returns(new Dictionary<string, StagedIdList>());
@@ -76,6 +75,7 @@ public class DeclarationCheckTests
                 ("state", "SUBMITTED", 6, 6),
                 ("state", "ACCEPTED", 3, 3),
                 ("state", "CANCELLED", 1, 1),
+                ("state", "CANCELLED_AFTER_REOPEN", 0, 0),
             ],
             check.Rows.Select(row => (row.Dimension, row.Value, row.Expected, row.Actual))
         );
@@ -162,7 +162,12 @@ public class DeclarationCheckTests
         var matching = await Check(read);
 
         Assert.Equal(
-            [("SUBMITTED", 6, 6, true), ("ACCEPTED", 2, 2, true), ("CANCELLED", 1, 1, true)],
+            [
+                ("SUBMITTED", 6, 6, true),
+                ("ACCEPTED", 2, 2, true),
+                ("CANCELLED", 1, 1, true),
+                ("CANCELLED_AFTER_REOPEN", 0, 0, true),
+            ],
             matching
                 .Rows.Where(row => row.Dimension == "state")
                 .Select(row => (row.Value, row.Expected, row.Actual, row.Match))
@@ -185,50 +190,81 @@ public class DeclarationCheckTests
     }
 
     [Fact]
-    public async Task Check_expects_an_extra_accepted_case_for_each_declaration_accepted_then_cancelled()
+    public async Task Check_expects_one_case_in_cancelled_after_reopen_for_each_declaration_accepted_then_cancelled()
     {
+        WasteObligationsHas(
+            ("status=Submitted", 4),
+            ("status=Accepted", 2),
+            ("status=Cancelled", 4),
+            ("registrationType=DirectProducer", 7),
+            ("registrationType=ComplianceScheme", 3),
+            ("country=GB-ENG", 8),
+            ("country=GB-WLS", 1),
+            ("obligationYear=2025", 4),
+            ("obligationYear=2026", 6)
+        );
+        // Of the 4 cancelled: 1 can't become a case, 2 were accepted first, 1 wasn't.
         var read = Read() with
         {
             Tallies = Tallies(
-                status: [("Submitted", 6), ("Accepted", 3), ("Cancelled", 1)],
+                status: [("Submitted", 4), ("Accepted", 2), ("Cancelled", 4)],
                 registrationType: [("DirectProducer", 7), ("ComplianceScheme", 3)],
                 country: [("GB-ENG", 8), ("GB-WLS", 1), ("missing", 1)],
                 obligationYear: [("2025", 4), ("2026", 6)],
-                cancelledAfterAcceptance: [("Cancelled", 1)]
+                invalidStatus: [("Cancelled", 1)],
+                cancelledAfterAcceptance: [("Cancelled", 2)]
             ),
         };
         _cases
             .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
-            .Returns(Staged(cases: 11, ("SUBMITTED", 6), ("ACCEPTED", 4), ("CANCELLED", 1)));
+            .Returns(
+                Staged(cases: 10, ("SUBMITTED", 4), ("ACCEPTED", 2), ("CANCELLED", 1), ("CANCELLED_AFTER_REOPEN", 2))
+            );
 
         var check = await Check(read);
 
+        Assert.True(check.AllMatch);
         Assert.Equal(
             [
-                ("staged", "cases", 11, 11),
-                ("state", "SUBMITTED", 6, 6),
-                ("state", "ACCEPTED", 4, 4),
+                ("staged", "cases", 10, 10),
+                ("state", "SUBMITTED", 4, 4),
+                ("state", "ACCEPTED", 2, 2),
                 ("state", "CANCELLED", 1, 1),
+                ("state", "CANCELLED_AFTER_REOPEN", 2, 2),
             ],
             check
                 .Rows.Where(row => row.Dimension is "staged" or "state")
                 .Select(row => (row.Dimension, row.Value, row.Expected, row.Actual))
         );
+        // One pending case per valid declaration: the 10 read less the 1 invalid.
+        Assert.Equal(9, check.Rows.Where(row => row.Dimension == "state").Sum(row => row.Expected));
+
+        // The accepted-then-cancelled declarations staged as plain cancelled cases.
+        _cases
+            .CountRun(CsocCaseIntakeMapper.ImportCaseTypes, RunId, Arg.Any<CancellationToken>())
+            .Returns(Staged(cases: 10, ("SUBMITTED", 4), ("ACCEPTED", 2), ("CANCELLED", 3)));
+
+        var wrong = await Check(read);
+
+        Assert.False(wrong.AllMatch);
+        Assert.Equal(
+            [("CANCELLED", 1, 3), ("CANCELLED_AFTER_REOPEN", 2, 0)],
+            wrong
+                .Rows.Where(row => row.Dimension == "state" && !row.Match)
+                .Select(row => (row.Value, row.Expected, row.Actual))
+        );
     }
 
     [Fact]
-    public async Task Check_carries_the_staged_counts_of_each_case_type()
+    public async Task Check_carries_the_staged_counts_of_the_csoc_case_type_only()
     {
-        var csoc = Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 4));
-        var cancelledAfterAcceptance = Staged(cases: 1, ("CANCELLED", 1));
+        var csoc = Staged(cases: 10, ("SUBMITTED", 6), ("ACCEPTED", 3), ("CANCELLED_AFTER_REOPEN", 1));
         CountRunOf(CsocCaseIntakeMapper.CaseType).Returns(csoc);
-        CountRunOf(CsocCaseIntakeMapper.CancelledAfterAcceptanceCaseType).Returns(cancelledAfterAcceptance);
 
         var check = await Check(Read());
 
-        Assert.Equal(["CSoC", "CSoCCancelledAfterAcceptance"], check.StagedByCaseType.Keys);
+        Assert.Equal(["CSoC"], check.StagedByCaseType.Keys);
         Assert.Same(csoc, check.StagedByCaseType["CSoC"]);
-        Assert.Same(cancelledAfterAcceptance, check.StagedByCaseType["CSoCCancelledAfterAcceptance"]);
     }
 
     [Fact]

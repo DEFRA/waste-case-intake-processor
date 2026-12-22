@@ -109,7 +109,7 @@ public class DeclarationTalliesTests
     }
 
     [Fact]
-    public void AddCancelledAfterAcceptance_counts_a_declaration_that_becomes_two_cases_by_its_status_only()
+    public void AddCancelledAfterAcceptance_counts_a_declaration_staged_in_cancelled_after_reopen_by_its_status_only()
     {
         var tallies = new DeclarationTallies();
 
