@@ -22,6 +22,19 @@ public sealed record CaseTimelineEntry(
 /// <summary>Who Case Management records as making a change, and the nation they act in.</summary>
 public sealed record CaseManagementActor(string UserId, string Name, string Nation);
 
+/// <summary>A submission's new state, in Case Management's own state names, and who changed it, when and why.</summary>
+public sealed record CaseSourceChangeRequest(
+    string CaseType,
+    string SourceSystemId,
+    string SubmissionState,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChangedById = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChangedByName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ChangedAt = null
+);
+
+public sealed record CaseSourceChangeResult(string CaseId, string StateId, bool Unchanged);
+
 public sealed record CaseNoteRequest(string Text, string ActorName);
 
 /// <summary>The nations Case Management scopes cases by.</summary>
@@ -46,10 +59,10 @@ public sealed record CaseIntakeRequest(
     string ProducerType,
     IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData,
     string? Source = null,
-    // Bulk load only; left out of live intake's body.
+    // Only for a declaration already decided.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InitialState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt = null,
-    // Bulk load only, for a case that starts closed: who closed it and when.
+    // Only for a case that starts closed: who closed it and when.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClosedById = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClosedByName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ClosedAt = null

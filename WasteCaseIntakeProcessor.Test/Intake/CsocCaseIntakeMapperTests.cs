@@ -359,6 +359,143 @@ public class CsocCaseIntakeMapperTests
         );
     }
 
+    [Theory]
+    [InlineData("Accepted", new[] { "Submitted", "Accepted" }, "ACCEPTED")]
+    [InlineData("Cancelled", new[] { "Submitted", "Cancelled" }, "CANCELLED")]
+    [InlineData("Cancelled", new[] { "Submitted", "Accepted", "Cancelled" }, "CANCELLED_AFTER_REOPEN")]
+    public void MapInCurrentState_maps_as_the_import_does_with_live_intakes_source(
+        string status,
+        string[] actions,
+        string expectedState
+    )
+    {
+        var declaration = ImportDeclaration(status) with
+        {
+            Audit =
+            [
+                .. actions.Select(action => AuditEntry(action, "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel")),
+            ],
+        };
+
+        var intake = CsocCaseIntakeMapper.MapInCurrentState(declaration);
+
+        var import = CsocCaseIntakeMapper.MapForImport(declaration);
+        Assert.Equal((expectedState, "waste-obligations"), (intake.InitialState, intake.Source));
+        Assert.Equal(import.CreatedAt, intake.CreatedAt);
+        Assert.Equal(
+            ("regulator-1", "Sam Patel", Time("2026-02-10T14:30:00Z")),
+            (intake.ClosedById, intake.ClosedByName, intake.ClosedAt)
+        );
+        Assert.Equal(import.SourceSystemId, intake.SourceSystemId);
+        Assert.Equal(import.DisplayData, intake.DisplayData);
+    }
+
+    [Theory]
+    [InlineData("Accepted", null, "ACCEPTED")]
+    [InlineData("Cancelled", "Wrong year", "CANCELLED")]
+    public void MapDecision_sends_the_state_with_who_when_and_why_from_the_last_audit_entry_for_the_status(
+        string status,
+        string? reason,
+        string expectedState
+    )
+    {
+        var declaration = ImportDeclaration(status) with
+        {
+            Audit =
+            [
+                AuditEntry("Submitted", "2025-11-03T09:15:00Z", "producer-1", "Pat Producer"),
+                AuditEntry(status, "2026-01-05T10:00:00Z", "regulator-1", "Robin Earlier") with
+                {
+                    Reason = "Earlier reason",
+                },
+                AuditEntry(status, "2026-02-10T14:30:00Z", "regulator-2", "Sam Patel") with
+                {
+                    Reason = reason,
+                },
+            ],
+        };
+
+        var change = CsocCaseIntakeMapper.MapDecision(declaration);
+
+        Assert.Equal(
+            new CaseSourceChangeRequest(
+                "CSoC",
+                declaration.Id,
+                expectedState,
+                reason,
+                "regulator-2",
+                "Sam Patel",
+                Time("2026-02-10T14:30:00Z")
+            ),
+            change
+        );
+    }
+
+    [Fact]
+    public void MapDecision_sends_cancelled_for_a_declaration_accepted_first()
+    {
+        var declaration = ImportDeclaration("Cancelled") with
+        {
+            Audit =
+            [
+                AuditEntry("Accepted", "2026-02-10T14:30:00Z", "regulator-1", "Sam Patel"),
+                AuditEntry("Cancelled", "2026-03-02T08:00:00Z", "regulator-2", "Alex Jones"),
+            ],
+        };
+
+        Assert.Equal("CANCELLED", CsocCaseIntakeMapper.MapDecision(declaration).SubmissionState);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public void MapDecision_leaves_out_a_missing_user_id_name_or_reason(string? missing)
+    {
+        var declaration = ImportDeclaration("Cancelled") with
+        {
+            Audit = [AuditEntry("Cancelled", "2026-02-10T14:30:00Z", missing, missing) with { Reason = missing }],
+        };
+
+        Assert.Equal(
+            new CaseSourceChangeRequest("CSoC", declaration.Id, "CANCELLED", ChangedAt: Time("2026-02-10T14:30:00Z")),
+            CsocCaseIntakeMapper.MapDecision(declaration)
+        );
+    }
+
+    [Fact]
+    public void MapDecision_without_an_audit_sends_only_the_state()
+    {
+        var declaration = ImportDeclaration("Accepted") with { Audit = null };
+
+        Assert.Equal(
+            new CaseSourceChangeRequest("CSoC", declaration.Id, "ACCEPTED"),
+            CsocCaseIntakeMapper.MapDecision(declaration)
+        );
+    }
+
+    [Theory]
+    [InlineData(null, "missing-status")]
+    [InlineData("Unsubmitted", "unknown-status")]
+    public void MapDecision_when_the_status_cannot_be_mapped_throws_with_the_reason(string? status, string reason)
+    {
+        var declaration = ImportDeclaration("Accepted") with { Status = status };
+
+        var exception = Assert.Throws<IntakeEventProcessingException>(() =>
+            CsocCaseIntakeMapper.MapDecision(declaration)
+        );
+
+        Assert.Equal(reason, exception.Reason);
+    }
+
+    [Fact]
+    public void MapRemoval_sends_removed_and_nothing_else()
+    {
+        Assert.Equal(
+            new CaseSourceChangeRequest("CSoC", "declaration-1", "REMOVED"),
+            CsocCaseIntakeMapper.MapRemoval("declaration-1")
+        );
+    }
+
     [Fact]
     public void ImportCaseTypes_are_csoc_only()
     {

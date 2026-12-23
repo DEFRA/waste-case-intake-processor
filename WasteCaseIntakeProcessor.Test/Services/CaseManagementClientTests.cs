@@ -17,6 +17,8 @@ public class CaseManagementClientTests
 
     private const string AuthKey = "test-intake-api-key";
 
+    private static readonly CaseSourceChangeRequest Removal = new("CSoC", "declaration-1", "REMOVED");
+
     [Fact]
     public async Task CreateCaseAsync_when_replay_header_returns_replay_result()
     {
@@ -206,6 +208,132 @@ public class CaseManagementClientTests
         var result = await sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken);
 
         Assert.Empty(result.Timeline);
+    }
+
+    [Fact]
+    public async Task ApplySourceChangeAsync_posts_the_change_and_returns_the_case()
+    {
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"CANCELLED_AFTER_REOPEN","nation":"ENGLAND"}"""
+        );
+        var sut = Client(handler);
+
+        var result = await sut.ApplySourceChangeAsync(
+            new CaseSourceChangeRequest(
+                "CSoC",
+                "declaration-1",
+                "CANCELLED",
+                "Wrong year",
+                "regulator-1",
+                "Sam Patel",
+                new DateTimeOffset(2026, 2, 10, 14, 30, 0, TimeSpan.Zero)
+            ),
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(new CaseSourceChangeResult("01JCASE", "CANCELLED_AFTER_REOPEN", Unchanged: false), result);
+        Assert.Equal(HttpMethod.Post, handler.CapturedMethod);
+        Assert.Equal("https://case-management/cases/source-changes", handler.CapturedUri?.ToString());
+        Assert.Equal(ClientId, handler.CapturedClientId);
+        Assert.Equal(AuthKey, handler.CapturedAuthKey);
+        Assert.Equal(
+            """{"caseType":"CSoC","sourceSystemId":"declaration-1","submissionState":"CANCELLED","reason":"Wrong year","changedById":"regulator-1","changedByName":"Sam Patel","changedAt":"2026-02-10T14:30:00+00:00"}""",
+            handler.CapturedBody
+        );
+    }
+
+    [Fact]
+    public async Task ApplySourceChangeAsync_leaves_what_is_not_known_out_of_the_body()
+    {
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"REMOVED","nation":"ENGLAND"}"""
+        );
+
+        await Client(handler).ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            """{"caseType":"CSoC","sourceSystemId":"declaration-1","submissionState":"REMOVED"}""",
+            handler.CapturedBody
+        );
+    }
+
+    [Fact]
+    public async Task ApplySourceChangeAsync_when_replay_header_returns_unchanged()
+    {
+        var handler = new StubHandler(
+            HttpStatusCode.OK,
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"REMOVED","nation":"ENGLAND"}""",
+            new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
+        );
+
+        var result = await Client(handler).ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new CaseSourceChangeResult("01JCASE", "REMOVED", Unchanged: true), result);
+    }
+
+    [Fact]
+    public async Task ApplySourceChangeAsync_when_there_is_no_case_returns_null_and_logs_no_failure()
+    {
+        using var logs = new ListLoggerProvider();
+        var sut = new CaseManagementClient(
+            new HttpClient(new StubHandler(HttpStatusCode.NotFound, string.Empty))
+            {
+                BaseAddress = new Uri("https://case-management/"),
+            },
+            Options.Create(OptionsWithAuth()),
+            new Logger<CaseManagementClient>(new LoggerFactory([logs]))
+        );
+
+        var result = await sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Empty(logs.Messages);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "case-management-unauthorised", true)]
+    [InlineData(HttpStatusCode.Forbidden, "case-management-unauthorised", true)]
+    [InlineData(HttpStatusCode.BadRequest, "case-management-rejected", false)]
+    public async Task ApplySourceChangeAsync_when_refused_throws_with_the_reason(
+        HttpStatusCode status,
+        string reason,
+        bool retryable
+    )
+    {
+        var sut = Client(new StubHandler(status, """{"title":"No"}"""));
+
+        var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
+            sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal((reason, retryable), (exception.Reason, exception.Retryable));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task ApplySourceChangeAsync_when_it_can_be_tried_again_throws_the_http_error(HttpStatusCode status)
+    {
+        var sut = Client(new StubHandler(status, """{"title":"Action not allowed"}"""));
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken)
+        );
+
+        Assert.Equal(status, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateCaseAsync_when_not_found_still_throws()
+    {
+        var sut = Client(new StubHandler(HttpStatusCode.NotFound, string.Empty));
+
+        using var payload = JsonDocument.Parse("{}");
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            sut.CreateCaseAsync(CreateRequest(payload), TestContext.Current.CancellationToken)
+        );
     }
 
     [Fact]
