@@ -21,16 +21,13 @@ public interface IStagedCaseLoader
 
 public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : IStagedCaseLoader
 {
-    private const string CaseCreatedAction = "case-created";
-    private const string NoteAddedAction = "note-added";
-
     public async Task<StagedCaseLoad> Load(
         ImportDefinition import,
         StagedCase stagedCase,
         CancellationToken cancellationToken
     )
     {
-        CaseCreationResult created;
+        CaseResult created;
         try
         {
             var request = JsonSerializer.Deserialize<CaseIntakeRequest>(
@@ -51,7 +48,7 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
             return Done(StagedCaseStatus.StateMismatch, created, stagedCase.NoteAdded, notesAdded: 0);
 
         var status = created.IdempotentReplay ? StagedCaseStatus.AlreadyExists : StagedCaseStatus.Created;
-        if (stagedCase.DecisionNotes.Count == 0 || !CreatedByImport(created, import.Source, stagedCase.State))
+        if (stagedCase.DecisionNotes.Count == 0 || !created.WasCreatedBy(import.Source, stagedCase.State))
             return Done(status, created, noteAdded: false, notesAdded: 0);
 
         if (stagedCase.NoteAdded)
@@ -61,7 +58,7 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         foreach (var note in stagedCase.DecisionNotes)
         {
             // Notes can't be made idempotent: a rerun or a crash after a note was added must not add it again.
-            if (HasNote(created, note))
+            if (created.HasNote(note))
                 continue;
 
             try
@@ -85,25 +82,8 @@ public sealed class StagedCaseLoader(ICaseManagementClient caseManagement) : ISt
         return Done(status, created, noteAdded: true, notesAdded);
     }
 
-    // The case's first entry (the timeline is newest first) says the import created it, in the expected state.
-    private static bool CreatedByImport(CaseCreationResult created, string source, string? state) =>
-        created.Timeline.LastOrDefault(entry => entry.Action == CaseCreatedAction) is { } entry
-        && entry.Details.GetValueOrDefault("source") == source
-        && string.Equals(entry.StateId, state, StringComparison.Ordinal);
-
-    // Case Management stores a note's text trimmed.
-    private static bool HasNote(CaseCreationResult created, string note) =>
-        created.Timeline.Any(entry =>
-            entry.Action == NoteAddedAction
-            && string.Equals(entry.Details.GetValueOrDefault("text")?.Trim(), note.Trim(), StringComparison.Ordinal)
-        );
-
-    private static StagedCaseLoad Done(
-        StagedCaseStatus status,
-        CaseCreationResult created,
-        bool noteAdded,
-        int notesAdded
-    ) => new(new StagedCaseOutcome(status, created.CaseId, created.StateId, noteAdded, LoadError: null), notesAdded);
+    private static StagedCaseLoad Done(StagedCaseStatus status, CaseResult created, bool noteAdded, int notesAdded) =>
+        new(new StagedCaseOutcome(status, created.CaseId, created.StateId, noteAdded, LoadError: null), notesAdded);
 
     private static StagedCaseLoad Failed(
         string? caseId,

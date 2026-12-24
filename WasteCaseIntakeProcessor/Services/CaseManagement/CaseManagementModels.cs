@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
 /// <summary>The case Case Management created or already had, with its state, nation and timeline (newest first).</summary>
-public sealed record CaseCreationResult(
+public sealed record CaseResult(
     string CaseId,
     bool IdempotentReplay,
     string StateId,
@@ -33,8 +33,6 @@ public sealed record CaseSourceChangeRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ChangedAt = null
 );
 
-public sealed record CaseSourceChangeResult(string CaseId, string StateId, bool Unchanged);
-
 public sealed record CaseNoteRequest(string Text, string ActorName);
 
 /// <summary>The nations Case Management scopes cases by.</summary>
@@ -59,7 +57,7 @@ public sealed record CaseIntakeRequest(
     string ProducerType,
     IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData,
     string? Source = null,
-    // Only for a declaration already decided.
+    // Only for a submission already decided.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InitialState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt = null,
     // Only for a case that starts closed: who closed it and when.

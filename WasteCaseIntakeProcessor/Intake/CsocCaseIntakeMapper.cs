@@ -15,7 +15,7 @@ public static class CsocCaseIntakeMapper
     /// <summary>The state an imported declaration cancelled after it was accepted starts in.</summary>
     public const string CancelledAfterReopenState = "CANCELLED_AFTER_REOPEN";
 
-    private const string RemovedState = "REMOVED";
+    private const string IntakeSourceName = "Waste Obligations";
     private const string SubmittedStatus = "Submitted";
     private const string AcceptedStatus = "Accepted";
     private const string CancelledStatus = "Cancelled";
@@ -116,8 +116,16 @@ public static class CsocCaseIntakeMapper
         );
     }
 
-    public static CaseSourceChangeRequest MapRemoval(string declarationId) =>
-        new(CaseType, declarationId, RemovedState);
+    /// <summary>The note for a case created already cancelled, or null when no reason was given.</summary>
+    public static LateCaseNote? CancellationNote(ComplianceDeclaration declaration) =>
+        declaration.Status == CancelledStatus
+        && ValueOrNull(LastAuditEntry(declaration, CancelledStatus)?.Reason) is { } reason
+            ? new LateCaseNote(
+                $"Cancelled before this case was created. Reason: {reason}",
+                IntakeSource,
+                IntakeSourceName
+            )
+            : null;
 
     /// <summary>The declaration's last audit entry for the status (the one that records that decision), or null.</summary>
     public static DeclarationAuditEntry? LastAuditEntry(ComplianceDeclaration declaration, string status) =>

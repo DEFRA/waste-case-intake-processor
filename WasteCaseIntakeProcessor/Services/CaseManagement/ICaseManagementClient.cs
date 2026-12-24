@@ -3,13 +3,10 @@ namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 public interface ICaseManagementClient
 {
     /// <summary>Creates the submission's case, or returns the one it already has.</summary>
-    Task<CaseCreationResult> CreateCaseAsync(CaseIntakeRequest request, CancellationToken cancellationToken);
+    Task<CaseResult> CreateCaseAsync(CaseIntakeRequest request, CancellationToken cancellationToken);
 
     /// <summary>Applies a submission's change to its case. Null when it has no case.</summary>
-    Task<CaseSourceChangeResult?> ApplySourceChangeAsync(
-        CaseSourceChangeRequest request,
-        CancellationToken cancellationToken
-    );
+    Task<CaseResult?> ApplySourceChangeAsync(CaseSourceChangeRequest request, CancellationToken cancellationToken);
 
     /// <summary>Adds a note to a case as the actor.</summary>
     Task AddNoteAsync(string caseId, string text, CaseManagementActor actor, CancellationToken cancellationToken);

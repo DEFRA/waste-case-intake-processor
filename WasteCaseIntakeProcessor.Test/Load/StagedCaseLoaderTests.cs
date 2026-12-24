@@ -430,10 +430,10 @@ public class StagedCaseLoaderTests
 
     private StagedCaseLoader Loader() => new(_client);
 
-    private void CreateReturns(CaseCreationResult result) =>
+    private void CreateReturns(CaseResult result) =>
         _client.CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>()).Returns(result);
 
-    private static CaseCreationResult Result(string state, bool replay, params CaseTimelineEntry[] timeline) =>
+    private static CaseResult Result(string state, bool replay, params CaseTimelineEntry[] timeline) =>
         new("case-1", replay, state, "ENGLAND", timeline);
 
     private static CaseTimelineEntry Created(string state, string source = "test-import") =>

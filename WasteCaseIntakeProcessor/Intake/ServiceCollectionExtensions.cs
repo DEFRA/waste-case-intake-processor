@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         services.AddSingleton<IntakeEventRouter>();
+        services.AddSingleton<CaseUpdater>();
         services.AddSingleton<IIntakeProcessor, CsocIntakeProcessor>();
         services.AddAmazonSqsClient(configuration);
         services.AddHostedService<IntakeEventConsumer>();

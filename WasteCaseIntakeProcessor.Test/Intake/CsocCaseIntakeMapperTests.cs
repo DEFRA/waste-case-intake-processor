@@ -488,15 +488,6 @@ public class CsocCaseIntakeMapperTests
     }
 
     [Fact]
-    public void MapRemoval_sends_removed_and_nothing_else()
-    {
-        Assert.Equal(
-            new CaseSourceChangeRequest("CSoC", "declaration-1", "REMOVED"),
-            CsocCaseIntakeMapper.MapRemoval("declaration-1")
-        );
-    }
-
-    [Fact]
     public void ImportCaseTypes_are_csoc_only()
     {
         Assert.Equal(["CSoC"], CsocCaseIntakeMapper.ImportCaseTypes);

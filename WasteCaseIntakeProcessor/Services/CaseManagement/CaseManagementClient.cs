@@ -27,10 +27,7 @@ public sealed class CaseManagementClient(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    public async Task<CaseCreationResult> CreateCaseAsync(
-        CaseIntakeRequest request,
-        CancellationToken cancellationToken
-    )
+    public async Task<CaseResult> CreateCaseAsync(CaseIntakeRequest request, CancellationToken cancellationToken)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, "cases")
         {
@@ -39,11 +36,10 @@ public sealed class CaseManagementClient(
 
         using var response = await SendAsync(message, cancellationToken);
 
-        var body = await ReadCaseAsync(response, cancellationToken);
-        return new CaseCreationResult(body.Id, IsReplay(response), body.StateId, body.Nation, body.Timeline ?? []);
+        return await ReadCaseAsync(response, cancellationToken);
     }
 
-    public async Task<CaseSourceChangeResult?> ApplySourceChangeAsync(
+    public async Task<CaseResult?> ApplySourceChangeAsync(
         CaseSourceChangeRequest request,
         CancellationToken cancellationToken
     )
@@ -59,8 +55,7 @@ public sealed class CaseManagementClient(
             return null;
         }
 
-        var body = await ReadCaseAsync(response, cancellationToken);
-        return new CaseSourceChangeResult(body.Id, body.StateId, IsReplay(response));
+        return await ReadCaseAsync(response, cancellationToken);
     }
 
     public async Task AddNoteAsync(
@@ -92,12 +87,16 @@ public sealed class CaseManagementClient(
         return body.TotalCount;
     }
 
-    private static async Task<CaseResponseWire> ReadCaseAsync(
+    private static async Task<CaseResult> ReadCaseAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken
-    ) =>
-        await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
-        ?? throw new JsonException("Case response is missing.");
+    )
+    {
+        var body = await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
+            ?? throw new JsonException("Case response is missing.");
+
+        return new CaseResult(body.Id, IsReplay(response), body.StateId, body.Nation, body.Timeline ?? []);
+    }
 
     private static bool IsReplay(HttpResponseMessage response) =>
         response.Headers.TryGetValues(IdempotentReplayHeader, out var values)

@@ -17,7 +17,7 @@ public class CaseManagementClientTests
 
     private const string AuthKey = "test-intake-api-key";
 
-    private static readonly CaseSourceChangeRequest Removal = new("CSoC", "declaration-1", "REMOVED");
+    private static readonly CaseSourceChangeRequest s_removal = new("CSoC", "declaration-1", "REMOVED");
 
     [Fact]
     public async Task CreateCaseAsync_when_replay_header_returns_replay_result()
@@ -215,7 +215,7 @@ public class CaseManagementClientTests
     {
         var handler = new StubHandler(
             HttpStatusCode.OK,
-            """{"id":"01JCASE","caseType":"CSoC","stateId":"CANCELLED_AFTER_REOPEN","nation":"ENGLAND"}"""
+            """{"id":"01JCASE","caseType":"CSoC","stateId":"CANCELLED_AFTER_REOPEN","nation":"ENGLAND","timeline":[{"action":"state-changed","details":{},"stateId":"CANCELLED_AFTER_REOPEN"}]}"""
         );
         var sut = Client(handler);
 
@@ -232,7 +232,12 @@ public class CaseManagementClientTests
             TestContext.Current.CancellationToken
         );
 
-        Assert.Equal(new CaseSourceChangeResult("01JCASE", "CANCELLED_AFTER_REOPEN", Unchanged: false), result);
+        Assert.NotNull(result);
+        Assert.Equal("01JCASE", result.CaseId);
+        Assert.Equal("CANCELLED_AFTER_REOPEN", result.StateId);
+        Assert.Equal("ENGLAND", result.Nation);
+        Assert.False(result.IdempotentReplay);
+        Assert.Equal("state-changed", Assert.Single(result.Timeline).Action);
         Assert.Equal(HttpMethod.Post, handler.CapturedMethod);
         Assert.Equal("https://case-management/cases/source-changes", handler.CapturedUri?.ToString());
         Assert.Equal(ClientId, handler.CapturedClientId);
@@ -251,7 +256,7 @@ public class CaseManagementClientTests
             """{"id":"01JCASE","caseType":"CSoC","stateId":"REMOVED","nation":"ENGLAND"}"""
         );
 
-        await Client(handler).ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+        await Client(handler).ApplySourceChangeAsync(s_removal, TestContext.Current.CancellationToken);
 
         Assert.Equal(
             """{"caseType":"CSoC","sourceSystemId":"declaration-1","submissionState":"REMOVED"}""",
@@ -268,9 +273,9 @@ public class CaseManagementClientTests
             new Dictionary<string, IEnumerable<string>> { [CaseManagementClient.IdempotentReplayHeader] = ["true"] }
         );
 
-        var result = await Client(handler).ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+        var result = await Client(handler).ApplySourceChangeAsync(s_removal, TestContext.Current.CancellationToken);
 
-        Assert.Equal(new CaseSourceChangeResult("01JCASE", "REMOVED", Unchanged: true), result);
+        Assert.True(result?.IdempotentReplay);
     }
 
     [Fact]
@@ -286,7 +291,7 @@ public class CaseManagementClientTests
             new Logger<CaseManagementClient>(new LoggerFactory([logs]))
         );
 
-        var result = await sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken);
+        var result = await sut.ApplySourceChangeAsync(s_removal, TestContext.Current.CancellationToken);
 
         Assert.Null(result);
         Assert.Empty(logs.Messages);
@@ -305,7 +310,7 @@ public class CaseManagementClientTests
         var sut = Client(new StubHandler(status, """{"title":"No"}"""));
 
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
-            sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken)
+            sut.ApplySourceChangeAsync(s_removal, TestContext.Current.CancellationToken)
         );
 
         Assert.Equal((reason, retryable), (exception.Reason, exception.Retryable));
@@ -319,7 +324,7 @@ public class CaseManagementClientTests
         var sut = Client(new StubHandler(status, """{"title":"Action not allowed"}"""));
 
         var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            sut.ApplySourceChangeAsync(Removal, TestContext.Current.CancellationToken)
+            sut.ApplySourceChangeAsync(s_removal, TestContext.Current.CancellationToken)
         );
 
         Assert.Equal(status, exception.StatusCode);
