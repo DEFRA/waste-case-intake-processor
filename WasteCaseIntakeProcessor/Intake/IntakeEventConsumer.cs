@@ -11,8 +11,7 @@ public sealed class IntakeEventConsumer(
     IOptions<IntakeEventConsumerOptions> options,
     ILogger<IntakeEventConsumer> logger,
     ApplicationStartup startup,
-    IntakeEventFilter filter,
-    IIntakeProcessor processor
+    IntakeEventRouter router
 ) : StartupBackgroundService(startup)
 {
     protected override async Task ExecuteAfterStartup(CancellationToken stoppingToken)
@@ -82,11 +81,11 @@ public sealed class IntakeEventConsumer(
         try
         {
             var body = AnalyticsMessageBodyReader.Read(message);
-            var analyticsEvent = WasteObligationsAnalyticsEvent.Parse(body);
-            eventId = analyticsEvent.EventId;
-            entityId = analyticsEvent.EntityId;
+            var intakeEvent = IntakeEvent.Parse(body);
+            eventId = intakeEvent.EventId;
+            entityId = intakeEvent.EntityId;
 
-            if (!filter.ShouldProcess(analyticsEvent))
+            if (router.FindProcessor(intakeEvent) is not { } processor)
             {
                 if (logger.IsEnabled(LogLevel.Information))
                 {
@@ -94,7 +93,7 @@ public sealed class IntakeEventConsumer(
                         "Ignored analytics event {EventId} for entity {EntityId} ({EventType})",
                         eventId,
                         entityId,
-                        analyticsEvent.EventType
+                        intakeEvent.EventType
                     );
                 }
 
@@ -104,7 +103,7 @@ public sealed class IntakeEventConsumer(
 
             EnsureRemaining(receivedAt, options.Value.ProcessingTimeoutSeconds + options.Value.DeleteTimeoutSeconds);
             await RunBounded(
-                token => processor.ProcessAsync(analyticsEvent, token),
+                token => processor.ProcessAsync(intakeEvent, token),
                 options.Value.ProcessingTimeoutSeconds,
                 stoppingToken
             );

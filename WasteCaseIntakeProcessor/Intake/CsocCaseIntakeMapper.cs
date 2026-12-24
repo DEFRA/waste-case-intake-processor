@@ -15,6 +15,7 @@ public static class CsocCaseIntakeMapper
     /// <summary>The state an imported declaration cancelled after it was accepted starts in.</summary>
     public const string CancelledAfterReopenState = "CANCELLED_AFTER_REOPEN";
 
+    private const string IntakeSourceName = "Waste Obligations";
     private const string SubmittedStatus = "Submitted";
     private const string AcceptedStatus = "Accepted";
     private const string CancelledStatus = "Cancelled";
@@ -74,15 +75,7 @@ public static class CsocCaseIntakeMapper
     /// </summary>
     public static CaseIntakeRequest MapForImport(ComplianceDeclaration declaration)
     {
-        if (declaration.Status is null)
-        {
-            throw new IntakeEventProcessingException("missing-status");
-        }
-
-        if (!StatusToState.TryGetValue(declaration.Status, out var state))
-        {
-            throw new IntakeEventProcessingException("unknown-status");
-        }
+        var (status, state) = StatusAndState(declaration);
 
         if (declaration.Created is not { } created)
         {
@@ -96,8 +89,43 @@ public static class CsocCaseIntakeMapper
             Source = ImportSource,
         };
 
-        return ClosedBy(request, declaration, declaration.Status);
+        return ClosedBy(request, declaration, status);
     }
+
+    /// <summary><see cref="MapForImport"/> for live intake: the case starts in the declaration's current state.</summary>
+    public static CaseIntakeRequest MapInCurrentState(ComplianceDeclaration declaration) =>
+        MapForImport(declaration) with
+        {
+            Source = IntakeSource,
+        };
+
+    /// <summary>The acceptance or cancellation of a declaration, with who, when and why from its audit.</summary>
+    public static CaseSourceChangeRequest MapDecision(ComplianceDeclaration declaration)
+    {
+        var (status, state) = StatusAndState(declaration);
+        var entry = LastAuditEntry(declaration, status);
+
+        return new CaseSourceChangeRequest(
+            CaseType,
+            declaration.Id,
+            state,
+            ValueOrNull(entry?.Reason),
+            ValueOrNull(entry?.User?.Id),
+            ValueOrNull(entry?.User?.Name),
+            entry?.Timestamp
+        );
+    }
+
+    /// <summary>The note for a case created already cancelled, or null when no reason was given.</summary>
+    public static LateCaseNote? CancellationNote(ComplianceDeclaration declaration) =>
+        declaration.Status == CancelledStatus
+        && ValueOrNull(LastAuditEntry(declaration, CancelledStatus)?.Reason) is { } reason
+            ? new LateCaseNote(
+                $"Cancelled before this case was created. Reason: {reason}",
+                IntakeSource,
+                IntakeSourceName
+            )
+            : null;
 
     /// <summary>The declaration's last audit entry for the status (the one that records that decision), or null.</summary>
     public static DeclarationAuditEntry? LastAuditEntry(ComplianceDeclaration declaration, string status) =>
@@ -122,6 +150,23 @@ public static class CsocCaseIntakeMapper
         && declaration.Audit?.Any(entry => string.Equals(entry.Action, AcceptedStatus, StringComparison.Ordinal))
             == true;
 
+    private static (string Status, string State) StatusAndState(ComplianceDeclaration declaration)
+    {
+        if (declaration.Status is not { } status)
+        {
+            throw new IntakeEventProcessingException("missing-status");
+        }
+
+        if (!StatusToState.TryGetValue(status, out var state))
+        {
+            throw new IntakeEventProcessingException("unknown-status");
+        }
+
+        return (status, state);
+    }
+
+    private static string? ValueOrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
     // A case that starts closed by this status gets who closed it and when, from the last audit entry for it; a
     // missing user id or name is left out.
     private static CaseIntakeRequest ClosedBy(
@@ -139,8 +184,8 @@ public static class CsocCaseIntakeMapper
 
         return request with
         {
-            ClosedById = string.IsNullOrWhiteSpace(entry?.User?.Id) ? null : entry.User.Id,
-            ClosedByName = string.IsNullOrWhiteSpace(entry?.User?.Name) ? null : entry.User.Name,
+            ClosedById = ValueOrNull(entry?.User?.Id),
+            ClosedByName = ValueOrNull(entry?.User?.Name),
             ClosedAt = entry?.Timestamp,
         };
     }

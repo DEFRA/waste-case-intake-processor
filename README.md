@@ -1,10 +1,11 @@
 # waste-case-intake-processor
 
 This deployable is the **CSoC Case Intake Processor (CIP)**. It listens for Waste Obligations compliance declaration
-analytics events and creates cases in Case Management for submitted declarations. Other case types will use separate processors.
+analytics events and keeps the cases in Case Management in step with the declarations. Other case types will use separate processors.
 
 > **Status:** queue consumer for `submission.created` events reads the declaration from Waste Obligations and calls Case
 > Management `POST /cases` with a `completionEvent` (no `callbackUrl`). See [AMCR-699](https://eaflood.atlassian.net/browse/AMCR-699).
+> It also handles `submission.amended` and `submission.removed` events (see [Amended and removed declarations](#amended-and-removed-declarations)).
 > Admin access and the CSoC import's extract run (reads Waste Obligations into staging) and load run (creates the staged
 > cases in Case Management) are also implemented.
 
@@ -40,8 +41,8 @@ sequenceDiagram
 ```
 
 1. Waste Obligations publishes `submission.created` analytics events when a compliance declaration is created.
-2. CIP consumes matching events from its queue, reads the declaration from Waste Obligations, and only processes
-   declarations in `Submitted` status.
+2. CIP consumes matching events from its queue, reads the declaration from Waste Obligations, and for a created event only
+   processes declarations in `Submitted` status.
 3. CIP maps the declaration to a Case Management intake request and calls `POST /cases` with `x-cdp-client-id`
    and `x-cdp-auth-key` (see [Case Management caller API keys](https://github.com/DEFRA/waste-regulator-case-management/blob/main/docs/cdp-deployment.md#caller-api-keys)).
    Case Management deduplicates on `sourceSystemId`.
@@ -49,6 +50,20 @@ sequenceDiagram
 
 Because the queue sits in between, a domain system doesn't need Case Management to be available when it publishes an
 event.
+
+### Amended and removed declarations
+
+For an amended event the declaration is read again, so the case follows what it is now, not what the event says.
+
+| Event | Declaration now | What CIP does |
+| --- | --- | --- |
+| `submission.amended` | `Submitted` | Calls `POST /cases`, which creates the case if it is missing and otherwise changes nothing. |
+| `submission.amended` | `Accepted` or `Cancelled` | Calls `POST /cases/source-changes` with the new state, and who changed it, when and why. If there is no case, creates it already decided (in `CANCELLED_AFTER_REOPEN` if it was accepted before it was cancelled); a cancelled one gets a note with the reason. |
+| `submission.amended` | No longer exists | Nothing; the `submission.removed` event removes the case. |
+| `submission.removed` | Not read | Calls `POST /cases/source-changes` with `REMOVED`, which hides the case. If there is no case, there is nothing to do. |
+
+Case Management decides whether the change moves the case (see [its cases documentation](https://github.com/DEFRA/waste-regulator-case-management/blob/main/docs/cases.md)).
+Deploy a version with `POST /cases/source-changes` there first: until then these calls fail, and their messages are retried until they reach the queue's receive limit.
 
 ## Local development
 
@@ -81,7 +96,6 @@ docker compose up --build -d
 | --- | --- |
 | `IntakeEventConsumer__QueueUrl` | SQS queue URL for CSoC intake (local example: `http://localhost:4566/000000000000/waste_case_intake_csoc_analytics_events_queue`) |
 | `IntakeEventConsumer__ProcessingEnabled` | `true` to poll the queue; `false` in production templates until CDP wiring is complete |
-| `IntakeEventConsumer__HandledEventTypes__0` | Defaults to `submission.created`; additional types can be added |
 | `CaseManagement__BaseUrl` | Case Management API base URL. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so `x-cdp-auth-key` is never sent in clear. |
 | `CaseManagement__ClientId` | `x-cdp-client-id` for intake (default `case-intake-processor`, must match CM `Auth__CaseIntakeClientId`) |
 | `CaseManagement__AuthKey` or `AUTH_SHARED_SECRET__CASE_INTAKE` | API key for `x-cdp-auth-key` (same value as on Case Management). Required in CDP; optional locally when WireMock does not check the header. |
@@ -211,9 +225,11 @@ locally when changing the end-to-end path.
 
 ### Integration tests (local)
 
-`WasteCaseIntakeProcessor.IntegrationTests` runs one end-to-end scenario: enqueue a `submission.created` message on floci
-SQS, process it in a test `WebApplicationFactory` against WireMock, assert Case Management receives a
-`completionEvent` payload, and confirm the queue is drained (message deleted).
+`WasteCaseIntakeProcessor.IntegrationTests` runs two end-to-end scenarios. Each enqueues a message on floci SQS,
+processes it in a test `WebApplicationFactory` against WireMock, and confirms the queue is drained (message deleted):
+
+- `submission.created`: Case Management receives a `completionEvent` payload.
+- `submission.amended` for a cancelled declaration: Case Management receives the cancellation, and no case is created.
 
 Prerequisites: same as [Docker Compose](#docker-compose) (floci, WireMock, MongoDB). The test host must be the **only**
 SQS consumer — stop the compose intake service if it is running on port `8085`.

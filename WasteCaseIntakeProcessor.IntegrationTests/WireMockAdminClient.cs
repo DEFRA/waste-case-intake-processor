@@ -22,12 +22,15 @@ internal sealed class WireMockAdminClient : IDisposable
     internal async Task RegisterDeclarationStubAsync(
         Guid organisationId,
         string declarationEntityId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string status = "Submitted",
+        string audit = "[]"
     )
     {
         var readPath = $"/organisations/{organisationId:D}/compliance-declarations/{declarationEntityId}";
         var json = $$"""
             {
+              "priority": 1,
               "request": {
                 "method": "GET",
                 "url": "{{readPath}}"
@@ -37,7 +40,9 @@ internal sealed class WireMockAdminClient : IDisposable
                 "jsonBody": {
                   "id": "65f1f6570bb08052a8a27b01",
                   "version": 1,
-                  "status": "Submitted",
+                  "status": "{{status}}",
+                  "obligationYear": 2026,
+                  "audit": {{audit}},
                   "organisation": {
                     "id": "{{organisationId:D}}",
                     "registrationType": "DirectProducer",
@@ -54,13 +59,24 @@ internal sealed class WireMockAdminClient : IDisposable
         response.EnsureSuccessStatusCode();
     }
 
-    internal async Task RegisterCaseCreationStubAsync(CancellationToken cancellationToken)
+    internal Task RegisterCaseCreationStubAsync(CancellationToken cancellationToken) =>
+        RegisterCaseStubAsync("/cases", 201, "SUBMITTED", cancellationToken);
+
+    internal Task RegisterSourceChangeStubAsync(string stateId, CancellationToken cancellationToken) =>
+        RegisterCaseStubAsync("/cases/source-changes", 200, stateId, cancellationToken);
+
+    private async Task RegisterCaseStubAsync(
+        string url,
+        int status,
+        string stateId,
+        CancellationToken cancellationToken
+    )
     {
-        const string json = """
+        var json = $$"""
             {
               "request": {
                 "method": "POST",
-                "url": "/cases",
+                "url": "{{url}}",
                 "headers": {
                   "x-cdp-client-id": {
                     "equalTo": "case-intake-processor"
@@ -71,11 +87,11 @@ internal sealed class WireMockAdminClient : IDisposable
                 }
               },
               "response": {
-                "status": 201,
+                "status": {{status}},
                 "jsonBody": {
                   "id": "01JCASE",
                   "caseType": "CSoC",
-                  "stateId": "SUBMITTED",
+                  "stateId": "{{stateId}}",
                   "nation": "ENGLAND"
                 }
               }
@@ -87,12 +103,12 @@ internal sealed class WireMockAdminClient : IDisposable
         response.EnsureSuccessStatusCode();
     }
 
-    internal async Task<string?> FindLatestPostCasesBodyAsync(CancellationToken cancellationToken)
+    internal async Task<string?> FindLatestPostBodyAsync(string url, CancellationToken cancellationToken)
     {
-        const string findRequest = """
+        var findRequest = $$"""
             {
               "method": "POST",
-              "url": "/cases"
+              "url": "{{url}}"
             }
             """;
 

@@ -12,11 +12,11 @@ public class IntakeEventConsumerTests
 {
     private const string QueueUrl = "http://test/q";
 
-    // A body that parses successfully but does not match the event filter
+    // A body that parses successfully but that no processor handles
     private const string FilteredBody =
         """{"eventId":"e1","entityId":"cdec_x","entity":"other_entity","eventType":"submission.created"}""";
 
-    // A body that parses and matches the event filter
+    // A body that parses and that a processor handles
     private const string MatchedBody =
         """{"eventId":"e2","entityId":"cdec_y","entity":"compliance_declaration","eventType":"submission.created","schemaVersion":"compliance_declaration_v1.0"}""";
 
@@ -60,13 +60,15 @@ public class IntakeEventConsumerTests
     {
         var opts = options ?? new IntakeEventConsumerOptions { QueueUrl = QueueUrl, ProcessingEnabled = true };
         var optionsWrapper = Options.Create(opts);
+        processor ??= Substitute.For<IIntakeProcessor>();
+        processor.Entity.Returns("compliance_declaration");
+        processor.EventTypes.Returns(["submission.created"]);
         return new IntakeEventConsumer(
             sqsClient,
             optionsWrapper,
             logger ?? Substitute.For<ILogger<IntakeEventConsumer>>(),
             StartedStartup(),
-            new IntakeEventFilter(optionsWrapper),
-            processor ?? Substitute.For<IIntakeProcessor>()
+            new IntakeEventRouter([processor])
         );
     }
 
@@ -131,9 +133,7 @@ public class IntakeEventConsumerTests
             // Expected when HasValidProcessingBudget uses strict '>'.
         }
 
-        await processor
-            .DidNotReceive()
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>());
+        await processor.DidNotReceive().ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>());
         await sqsClient
             .DidNotReceive()
             .DeleteMessageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -153,9 +153,7 @@ public class IntakeEventConsumerTests
         await consumer.ExecuteTask!;
 
         await sqsClient.Received(1).DeleteMessageAsync(QueueUrl, "rh-1", Arg.Any<CancellationToken>());
-        await processor
-            .DidNotReceive()
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>());
+        await processor.DidNotReceive().ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -164,9 +162,7 @@ public class IntakeEventConsumerTests
         var message = new Message { Body = MatchedBody, ReceiptHandle = "rh-2" };
         var (sqsClient, cts) = SqsWithOneMessage(message);
         var processor = Substitute.For<IIntakeProcessor>();
-        processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
-            .Returns(Task.CompletedTask);
+        processor.ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var logger = Substitute.For<ILogger<IntakeEventConsumer>>();
         logger.IsEnabled(LogLevel.Information).Returns(true);
 
@@ -175,9 +171,7 @@ public class IntakeEventConsumerTests
         await consumer.ExecuteTask!;
 
         await sqsClient.Received(1).DeleteMessageAsync(QueueUrl, "rh-2", Arg.Any<CancellationToken>());
-        await processor
-            .Received(1)
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>());
+        await processor.Received(1).ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -187,7 +181,7 @@ public class IntakeEventConsumerTests
         var (sqsClient, cts) = SqsWithOneMessage(message);
         var processor = Substitute.For<IIntakeProcessor>();
         processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
+            .ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new IntakeEventProcessingException("test-error")));
 
         var consumer = BuildConsumer(sqsClient, processor: processor);
@@ -205,7 +199,7 @@ public class IntakeEventConsumerTests
         var (sqsClient, cts) = SqsWithOneMessage(message);
         var processor = Substitute.For<IIntakeProcessor>();
         processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
+            .ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>())
             .Returns(
                 Task.FromException(new IntakeEventProcessingException("case-management-unauthorised", retryable: true))
             );
@@ -226,7 +220,7 @@ public class IntakeEventConsumerTests
         var (sqsClient, cts) = SqsWithOneMessage(message);
         var processor = Substitute.For<IIntakeProcessor>();
         processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
+            .ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("transient")));
 
         var consumer = BuildConsumer(sqsClient, processor: processor);
@@ -247,7 +241,7 @@ public class IntakeEventConsumerTests
         var (sqsClient, cts) = SqsWithOneMessage(message);
         var processor = Substitute.For<IIntakeProcessor>();
         processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
+            .ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new TimeoutException("Intake dependency exceeded its timeout.")));
 
         var consumer = BuildConsumer(sqsClient, processor: processor);
@@ -271,9 +265,7 @@ public class IntakeEventConsumerTests
             .Returns(Task.FromException<DeleteMessageResponse>(new Exception("SQS unavailable")));
 
         var processor = Substitute.For<IIntakeProcessor>();
-        processor
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>())
-            .Returns(Task.CompletedTask);
+        processor.ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
 
         var logCapture = new LogCapture();
 
@@ -281,9 +273,7 @@ public class IntakeEventConsumerTests
         await consumer.StartAsync(cts.Token);
         await consumer.ExecuteTask!; // delete failure must not propagate
 
-        await processor
-            .Received(1)
-            .ProcessAsync(Arg.Any<WasteObligationsAnalyticsEvent>(), Arg.Any<CancellationToken>());
+        await processor.Received(1).ProcessAsync(Arg.Any<IntakeEvent>(), Arg.Any<CancellationToken>());
         Assert.Contains(logCapture.Entries, e =>
             e.Level == LogLevel.Warning
             && e.Message.Contains("Failed to delete message", StringComparison.Ordinal)

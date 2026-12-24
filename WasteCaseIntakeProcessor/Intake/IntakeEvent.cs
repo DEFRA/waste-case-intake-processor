@@ -2,27 +2,19 @@ using System.Text.Json;
 
 namespace WasteCaseIntakeProcessor.Intake;
 
-public sealed record WasteObligationsAnalyticsEvent(
+/// <summary>An event about a submission, from any source system. What it holds in After depends on the entity.</summary>
+public sealed record IntakeEvent(
     string EventId,
     string EntityId,
     string? Entity,
     string? EventType,
     string? SchemaVersion,
     int? Version,
-    Guid? OrganisationId,
+    JsonElement After = default,
     string? CorrelationId = null
 )
 {
-    private const string SchemaPrefix = "compliance_declaration_v";
-    private static readonly Version MinimumSchema = new(1, 0);
-
-    public bool SupportsDeclarationSchema =>
-        SchemaVersion is { } schema
-        && schema.StartsWith(SchemaPrefix, StringComparison.Ordinal)
-        && System.Version.TryParse(schema[SchemaPrefix.Length..], out var schemaVersion)
-        && schemaVersion >= MinimumSchema;
-
-    public static WasteObligationsAnalyticsEvent Parse(string body)
+    public static IntakeEvent Parse(string body)
     {
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
@@ -32,10 +24,7 @@ public sealed record WasteObligationsAnalyticsEvent(
             throw new IntakeEventProcessingException("invalid-event-envelope");
         }
 
-        var organisation = Object(Object(root, "after"), "organisation");
-        var organisationId = String(organisation, "id");
-
-        return new WasteObligationsAnalyticsEvent(
+        return new IntakeEvent(
             RequiredString(root, "eventId"),
             RequiredString(root, "entityId"),
             String(root, "entity"),
@@ -46,7 +35,7 @@ public sealed record WasteObligationsAnalyticsEvent(
             && version.TryGetInt32(out var value)
                 ? value
                 : null,
-            Guid.TryParse(organisationId, out var id) ? id : null,
+            root.TryGetProperty("after", out var after) ? after.Clone() : default,
             String(root, "correlationId")
         );
     }
@@ -64,15 +53,5 @@ public sealed record WasteObligationsAnalyticsEvent(
         }
 
         return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-    }
-
-    private static JsonElement Object(JsonElement element, string propertyName)
-    {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(propertyName, out var value))
-        {
-            return default;
-        }
-
-        return value.ValueKind == JsonValueKind.Object ? value : default;
     }
 }

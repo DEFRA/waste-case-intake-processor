@@ -13,6 +13,7 @@
       "id": "{{request.pathSegments.[3]}}",
       "version": 1,
       "status": "Submitted",
+      "obligationYear": 2026,
       "organisation": {
         "id": "{{request.pathSegments.[1]}}",
         "registrationType": "DirectProducer",

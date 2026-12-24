@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace WasteCaseIntakeProcessor.Test.Intake;
 
@@ -31,4 +33,11 @@ internal sealed class ListLogger(List<string> messages) : ILogger
 
         messages.Add(formatter(state, exception));
     }
+}
+
+internal sealed class ListSink : ILogEventSink
+{
+    internal List<string> Messages { get; } = [];
+
+    public void Emit(LogEvent logEvent) => Messages.Add(logEvent.RenderMessage());
 }

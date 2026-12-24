@@ -27,10 +27,7 @@ public sealed class CaseManagementClient(
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    public async Task<CaseCreationResult> CreateCaseAsync(
-        CaseIntakeRequest request,
-        CancellationToken cancellationToken
-    )
+    public async Task<CaseResult> CreateCaseAsync(CaseIntakeRequest request, CancellationToken cancellationToken)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, "cases")
         {
@@ -39,14 +36,26 @@ public sealed class CaseManagementClient(
 
         using var response = await SendAsync(message, cancellationToken);
 
-        var body = await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
-            ?? throw new JsonException("Case response is missing.");
+        return await ReadCaseAsync(response, cancellationToken);
+    }
 
-        var replay =
-            response.Headers.TryGetValues(IdempotentReplayHeader, out var values)
-            && values.Any(static value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
+    public async Task<CaseResult?> ApplySourceChangeAsync(
+        CaseSourceChangeRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, "cases/source-changes")
+        {
+            Content = JsonContent.Create(request, options: JsonOptions),
+        };
 
-        return new CaseCreationResult(body.Id, replay, body.StateId, body.Nation, body.Timeline ?? []);
+        using var response = await SendAsync(message, cancellationToken, allowNotFound: true);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        return await ReadCaseAsync(response, cancellationToken);
     }
 
     public async Task AddNoteAsync(
@@ -78,8 +87,27 @@ public sealed class CaseManagementClient(
         return body.TotalCount;
     }
 
+    private static async Task<CaseResult> ReadCaseAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
+        var body = await response.Content.ReadFromJsonAsync<CaseResponseWire>(JsonOptions, cancellationToken)
+            ?? throw new JsonException("Case response is missing.");
+
+        return new CaseResult(body.Id, IsReplay(response), body.StateId, body.Nation, body.Timeline ?? []);
+    }
+
+    private static bool IsReplay(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(IdempotentReplayHeader, out var values)
+        && values.Any(static value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
+
     // Sends with the client id and key, and turns a refusal into the reason the caller records.
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage message,
+        CancellationToken cancellationToken,
+        bool allowNotFound = false
+    )
     {
         var settings = options.Value;
         if (!settings.HasCreateAccess)
@@ -94,6 +122,11 @@ public sealed class CaseManagementClient(
         }
 
         var response = await client.SendAsync(message, cancellationToken);
+        if (allowNotFound && response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return response;
+        }
+
         try
         {
             if (!response.IsSuccessStatusCode)

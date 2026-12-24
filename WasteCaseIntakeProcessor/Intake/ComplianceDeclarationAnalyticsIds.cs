@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace WasteCaseIntakeProcessor.Intake;
@@ -28,4 +29,14 @@ public static partial class ComplianceDeclarationAnalyticsIds
 
         return declarationId;
     }
+
+    /// <summary>The declaration's organisation, or null when the event doesn't say.</summary>
+    public static Guid? OrganisationId(IntakeEvent intakeEvent) =>
+        Property(Property(intakeEvent.After, "organisation"), "id") is { ValueKind: JsonValueKind.String } id
+        && Guid.TryParse(id.GetString(), out var organisationId)
+            ? organisationId
+            : null;
+
+    private static JsonElement Property(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
 }

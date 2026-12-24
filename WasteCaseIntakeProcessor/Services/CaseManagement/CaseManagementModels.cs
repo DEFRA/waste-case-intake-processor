@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace WasteCaseIntakeProcessor.Services.CaseManagement;
 
 /// <summary>The case Case Management created or already had, with its state, nation and timeline (newest first).</summary>
-public sealed record CaseCreationResult(
+public sealed record CaseResult(
     string CaseId,
     bool IdempotentReplay,
     string StateId,
@@ -21,6 +21,17 @@ public sealed record CaseTimelineEntry(
 
 /// <summary>Who Case Management records as making a change, and the nation they act in.</summary>
 public sealed record CaseManagementActor(string UserId, string Name, string Nation);
+
+/// <summary>A submission's new state, in Case Management's own state names, and who changed it, when and why.</summary>
+public sealed record CaseSourceChangeRequest(
+    string CaseType,
+    string SourceSystemId,
+    string SubmissionState,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChangedById = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChangedByName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ChangedAt = null
+);
 
 public sealed record CaseNoteRequest(string Text, string ActorName);
 
@@ -46,10 +57,10 @@ public sealed record CaseIntakeRequest(
     string ProducerType,
     IReadOnlyDictionary<string, CaseDisplayFieldWire> DisplayData,
     string? Source = null,
-    // Bulk load only; left out of live intake's body.
+    // Only for a submission already decided.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InitialState = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CreatedAt = null,
-    // Bulk load only, for a case that starts closed: who closed it and when.
+    // Only for a case that starts closed: who closed it and when.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClosedById = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClosedByName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ClosedAt = null
