@@ -4,8 +4,6 @@ using Amazon;
 using Amazon.Runtime;
 using Amazon.SQS;
 using Amazon.SQS.Model;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using WasteCaseIntakeProcessor.Intake;
 
 namespace WasteCaseIntakeProcessor.IntegrationTests;
@@ -14,7 +12,7 @@ namespace WasteCaseIntakeProcessor.IntegrationTests;
 /// End-to-end intake against local Docker Compose (floci + WireMock + MongoDB).
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class CsocIntakePipelineTests
+public sealed class CsocIntakePipelineTests(IntakeHost host) : IClassFixture<IntakeHost>
 {
     private const string QueueUrl = "http://localhost:4566/000000000000/waste_case_intake_csoc_analytics_events_queue";
 
@@ -28,29 +26,15 @@ public sealed class CsocIntakePipelineTests
         LocalIntegrationEnvironment.EnsureAvailableOrSkip();
         var cancellationToken = TestContext.Current.CancellationToken;
         var organisationId = Guid.NewGuid();
-        var eventId = Guid.NewGuid().ToString("N");
 
         using var wireMock = WireMockAdminClient.Create();
         await wireMock.ResetAsync(cancellationToken);
         await wireMock.RegisterDeclarationStubAsync(organisationId, DeclarationReadId, cancellationToken);
         await wireMock.RegisterCaseCreationStubAsync(cancellationToken);
 
-        await using var factory = CreateIntakeFactory();
-        using var healthClient = factory.CreateClient();
-        using var health = await healthClient.GetAsync("/health", cancellationToken);
-        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
-        Assert.Equal("Healthy", await health.Content.ReadAsStringAsync(cancellationToken));
+        await ProcessEventAsync("submission.created", organisationId, cancellationToken);
 
-        using var sqs = CreateSqsClient();
-        var analyticsBody = BuildSubmissionCreatedBody(eventId, organisationId);
-        await sqs.SendMessageAsync(
-            new SendMessageRequest { QueueUrl = QueueUrl, MessageBody = analyticsBody },
-            cancellationToken
-        );
-
-        await WaitForEmptyQueueAsync(sqs, cancellationToken);
-
-        var caseRequestBody = await wireMock.FindLatestPostCasesBodyAsync(cancellationToken);
+        var caseRequestBody = await wireMock.FindLatestPostBodyAsync("/cases", cancellationToken);
         Assert.False(string.IsNullOrWhiteSpace(caseRequestBody));
 
         using var document = JsonDocument.Parse(caseRequestBody);
@@ -67,15 +51,72 @@ public sealed class CsocIntakePipelineTests
         Assert.Equal(DeclarationReadId, root.GetProperty("sourceSystemId").GetString());
     }
 
-    private static WebApplicationFactory<Program> CreateIntakeFactory() =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting(WebHostDefaults.EnvironmentKey, "Development");
-            builder.UseSetting("WasteObligations:ClientId", "wiremock-reader");
-            builder.UseSetting("WasteObligations:ClientSecret", "integration-test");
-            builder.UseSetting("CaseManagement:AuthKey", "local-case-management-intake-key");
-            builder.UseSetting("Mongo:DatabaseUri", "mongodb://127.0.0.1:27017");
-        });
+    [Fact]
+    public async Task When_submission_amended_for_a_cancelled_declaration_intake_posts_the_change_and_empties_queue()
+    {
+        LocalIntegrationEnvironment.EnsureAvailableOrSkip();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var organisationId = Guid.NewGuid();
+
+        using var wireMock = WireMockAdminClient.Create();
+        await wireMock.ResetAsync(cancellationToken);
+        await wireMock.RegisterDeclarationStubAsync(
+            organisationId,
+            DeclarationReadId,
+            cancellationToken,
+            "Cancelled",
+            """
+            [
+              { "action": "Submitted", "timestamp": "2026-02-10T09:00:00Z" },
+              {
+                "action": "Cancelled",
+                "timestamp": "2026-02-12T14:30:00Z",
+                "user": { "id": "regulator-1", "name": "Casey Regulator" },
+                "reason": "Wrong year"
+              }
+            ]
+            """
+        );
+        await wireMock.RegisterSourceChangeStubAsync("CANCELLED", cancellationToken);
+
+        await ProcessEventAsync("submission.amended", organisationId, cancellationToken);
+
+        var changeRequestBody = await wireMock.FindLatestPostBodyAsync("/cases/source-changes", cancellationToken);
+        Assert.False(string.IsNullOrWhiteSpace(changeRequestBody));
+
+        using var document = JsonDocument.Parse(changeRequestBody);
+        var root = document.RootElement;
+        Assert.Equal("CSoC", root.GetProperty("caseType").GetString());
+        Assert.Equal(DeclarationReadId, root.GetProperty("sourceSystemId").GetString());
+        Assert.Equal("CANCELLED", root.GetProperty("submissionState").GetString());
+        Assert.Equal("Wrong year", root.GetProperty("reason").GetString());
+        Assert.Equal("regulator-1", root.GetProperty("changedById").GetString());
+        Assert.Equal("Casey Regulator", root.GetProperty("changedByName").GetString());
+        Assert.Equal(
+            new DateTimeOffset(2026, 2, 12, 14, 30, 0, TimeSpan.Zero),
+            root.GetProperty("changedAt").GetDateTimeOffset()
+        );
+        Assert.Null(await wireMock.FindLatestPostBodyAsync("/cases", cancellationToken));
+    }
+
+    private async Task ProcessEventAsync(string eventType, Guid organisationId, CancellationToken cancellationToken)
+    {
+        // A message left by an earlier run would reach this test's stubs.
+        using var sqs = CreateSqsClient();
+        await sqs.PurgeQueueAsync(QueueUrl, cancellationToken);
+
+        using var healthClient = host.CreateClient();
+        using var health = await healthClient.GetAsync("/health", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        Assert.Equal("Healthy", await health.Content.ReadAsStringAsync(cancellationToken));
+
+        await sqs.SendMessageAsync(
+            new SendMessageRequest { QueueUrl = QueueUrl, MessageBody = BuildEventBody(eventType, organisationId) },
+            cancellationToken
+        );
+
+        await WaitForEmptyQueueAsync(sqs, cancellationToken);
+    }
 
     private static AmazonSQSClient CreateSqsClient() =>
         new(
@@ -87,12 +128,12 @@ public sealed class CsocIntakePipelineTests
             }
         );
 
-    private static string BuildSubmissionCreatedBody(string eventId, Guid organisationId) => $$"""
+    private static string BuildEventBody(string eventType, Guid organisationId) => $$"""
         {
-          "eventId": "{{eventId}}",
+          "eventId": "{{Guid.NewGuid():N}}",
           "entity": "compliance_declaration",
           "entityId": "{{DeclarationEntityId}}",
-          "eventType": "submission.created",
+          "eventType": "{{eventType}}",
           "schemaVersion": "compliance_declaration_v1.3",
           "version": 1,
           "correlationId": "integration-pipeline",

@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/cases/source-changes",
+    "headers": {
+      "x-cdp-client-id": {
+        "equalTo": "case-intake-processor"
+      },
+      "x-cdp-auth-key": {
+        "equalTo": "local-case-management-intake-key"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "id": "01JCASE",
+      "caseType": "{{jsonPath request.body '$.caseType'}}",
+      "stateId": "{{jsonPath request.body '$.submissionState'}}",
+      "nation": "ENGLAND"
+    },
+    "transformers": ["response-template"]
+  }
+}
