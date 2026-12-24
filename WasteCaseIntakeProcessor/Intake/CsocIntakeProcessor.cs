@@ -133,10 +133,10 @@ public sealed partial class CsocIntakeProcessor(
 
     [LoggerMessage(
         LogLevel.Information,
-        "Intake event {EventId} for entity {EntityId} {Outcome} (case: {CaseId}, state: {StateId}, replay: {Replay})"
+        "Intake event {IntakeEventId} for entity {EntityId} {Outcome} (case: {CaseId}, state: {StateId}, replay: {Replay})"
     )]
     private partial void LogOutcome(
-        string eventId,
+        string intakeEventId,
         string entityId,
         string outcome,
         string? caseId = null,

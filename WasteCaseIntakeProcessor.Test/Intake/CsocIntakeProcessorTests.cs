@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Serilog;
+using Serilog.Extensions.Logging;
 using WasteCaseIntakeProcessor.Intake;
 using WasteCaseIntakeProcessor.Services.CaseManagement;
 using WasteCaseIntakeProcessor.Services.WasteObligations;
@@ -304,6 +306,25 @@ public class CsocIntakeProcessorTests
 
         await NoCaseCreated();
         await NoSourceChange();
+    }
+
+    [Fact]
+    public async Task ProcessAsync_when_amended_logs_the_id_of_the_event()
+    {
+        DeclarationIs(null);
+        var sink = new ListSink();
+        await using var serilog = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        using var loggerFactory = new SerilogLoggerFactory(serilog);
+        var intakeEvent = CreateEvent(s_organisationId) with { EventType = Amended };
+
+        await CreateProcessor(loggerFactory.CreateLogger<CsocIntakeProcessor>())
+            .ProcessAsync(intakeEvent, TestContext.Current.CancellationToken);
+
+        Assert.Contains(
+            $"Intake event \"{intakeEvent.EventId}\"",
+            Assert.Single(sink.Messages),
+            StringComparison.Ordinal
+        );
     }
 
     [Theory]
