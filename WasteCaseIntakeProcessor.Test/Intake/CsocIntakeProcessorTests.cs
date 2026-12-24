@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -20,17 +21,25 @@ public class CsocIntakeProcessorTests
         new(_wasteObligations, _caseManagement, logger ?? new NullLogger<CsocIntakeProcessor>());
 
     [Fact]
+    public void Processes_compliance_declaration_events()
+    {
+        var processor = CreateProcessor();
+
+        Assert.Equal("compliance_declaration", processor.Entity);
+        Assert.Equal(["submission.created"], processor.EventTypes);
+    }
+
+    [Fact]
     public async Task ProcessAsync_when_organisation_id_missing_throws_non_retryable()
     {
         var processor = CreateProcessor();
-        var analyticsEvent = new WasteObligationsAnalyticsEvent(
+        var analyticsEvent = new IntakeEvent(
             "evt-1",
             "cdec_abc",
             "compliance_declaration",
             "submission.created",
             "compliance_declaration_v1.3",
-            1,
-            null
+            1
         );
 
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
@@ -45,14 +54,14 @@ public class CsocIntakeProcessorTests
     {
         var organisationId = Guid.NewGuid();
         var processor = CreateProcessor();
-        var analyticsEvent = new WasteObligationsAnalyticsEvent(
+        var analyticsEvent = new IntakeEvent(
             "evt-1",
             DeclarationReadId,
             "compliance_declaration",
             "submission.created",
             "compliance_declaration_v1.3",
             1,
-            organisationId
+            After(organisationId)
         );
 
         var exception = await Assert.ThrowsAsync<IntakeEventProcessingException>(() =>
@@ -183,7 +192,10 @@ public class CsocIntakeProcessorTests
             .CreateCaseAsync(Arg.Any<CaseIntakeRequest>(), Arg.Any<CancellationToken>());
     }
 
-    private static WasteObligationsAnalyticsEvent CreateEvent(Guid organisationId) =>
+    private static JsonElement After(Guid organisationId) =>
+        JsonSerializer.SerializeToElement(new { organisation = new { id = organisationId } });
+
+    private static IntakeEvent CreateEvent(Guid organisationId) =>
         new(
             "evt-1",
             AnalyticsEntityId,
@@ -191,7 +203,7 @@ public class CsocIntakeProcessorTests
             "submission.created",
             "compliance_declaration_v1.3",
             1,
-            organisationId
+            After(organisationId)
         );
 
     private static ComplianceDeclaration SubmittedDeclaration(Guid organisationId) =>

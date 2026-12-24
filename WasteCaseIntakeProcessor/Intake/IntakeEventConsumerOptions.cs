@@ -32,8 +32,6 @@ public sealed class IntakeEventConsumerOptions
     [Range(1, 300)]
     public int PollIntervalSeconds { get; init; } = 15;
 
-    public string[] HandledEventTypes { get; init; } = ["submission.created"];
-
     /// <summary>
     /// The receive long poll must complete before its own timeout, and the work done while a
     /// message is invisible (processing + delete + safety headroom) must fit inside the visibility

@@ -9,16 +9,22 @@ public sealed class CsocIntakeProcessor(
     ILogger<CsocIntakeProcessor> logger
 ) : IIntakeProcessor
 {
-    public async Task ProcessAsync(WasteObligationsAnalyticsEvent analyticsEvent, CancellationToken cancellationToken)
+    private const string CreatedEvent = "submission.created";
+
+    public string Entity => "compliance_declaration";
+
+    public IReadOnlyCollection<string> EventTypes { get; } = [CreatedEvent];
+
+    public async Task ProcessAsync(IntakeEvent intakeEvent, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (analyticsEvent.OrganisationId is not { } organisationId)
+        if (ComplianceDeclarationAnalyticsIds.OrganisationId(intakeEvent) is not { } organisationId)
         {
             throw new IntakeEventProcessingException("missing-organisation-id");
         }
 
-        var declarationId = ComplianceDeclarationAnalyticsIds.ToReadId(analyticsEvent.EntityId);
+        var declarationId = ComplianceDeclarationAnalyticsIds.ToReadId(intakeEvent.EntityId);
         var declaration = await wasteObligationsClient.ReadDeclarationAsync(
             organisationId,
             declarationId,
@@ -36,8 +42,8 @@ public sealed class CsocIntakeProcessor(
             {
                 logger.LogInformation(
                     "Intake event {EventId} for entity {EntityId} skipped: declaration status {Status} is not Submitted",
-                    analyticsEvent.EventId,
-                    analyticsEvent.EntityId,
+                    intakeEvent.EventId,
+                    intakeEvent.EntityId,
                     declaration.Status
                 );
             }
@@ -52,8 +58,8 @@ public sealed class CsocIntakeProcessor(
         {
             logger.LogInformation(
                 "Intake event {EventId} for entity {EntityId} created case {CaseId} (replay: {Replay})",
-                analyticsEvent.EventId,
-                analyticsEvent.EntityId,
+                intakeEvent.EventId,
+                intakeEvent.EntityId,
                 result.CaseId,
                 result.IdempotentReplay
             );

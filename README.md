@@ -81,7 +81,6 @@ docker compose up --build -d
 | --- | --- |
 | `IntakeEventConsumer__QueueUrl` | SQS queue URL for CSoC intake (local example: `http://localhost:4566/000000000000/waste_case_intake_csoc_analytics_events_queue`) |
 | `IntakeEventConsumer__ProcessingEnabled` | `true` to poll the queue; `false` in production templates until CDP wiring is complete |
-| `IntakeEventConsumer__HandledEventTypes__0` | Defaults to `submission.created`; additional types can be added |
 | `CaseManagement__BaseUrl` | Case Management API base URL. HTTPS, or HTTP only to the local machine; plain HTTP to any other host is refused so `x-cdp-auth-key` is never sent in clear. |
 | `CaseManagement__ClientId` | `x-cdp-client-id` for intake (default `case-intake-processor`, must match CM `Auth__CaseIntakeClientId`) |
 | `CaseManagement__AuthKey` or `AUTH_SHARED_SECRET__CASE_INTAKE` | API key for `x-cdp-auth-key` (same value as on Case Management). Required in CDP; optional locally when WireMock does not check the header. |
